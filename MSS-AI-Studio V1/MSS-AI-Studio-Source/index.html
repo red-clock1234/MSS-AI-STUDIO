@@ -1,0 +1,118 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MSS AI Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f3f3;color:#171717;font:16px system-ui,'Malgun Gothic',sans-serif}header{background:#111;color:white;padding:20px 26px;font-size:23px;font-weight:700}main{max-width:1100px;margin:auto;padding:16px}nav,.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}button,select,input,textarea{font:inherit;border:1px solid #ccc;border-radius:8px;padding:10px;background:white;color:#171717}button{cursor:pointer}button.primary,nav button.active{background:#111;color:white;border-color:#111}section{background:white;border:1px solid #ddd;border-radius:14px;padding:20px;margin-top:14px}textarea,input,select{width:100%;margin:5px 0}h2{margin-top:0}.split{display:grid;grid-template-columns:1fr 1fr;gap:18px}.list{max-height:58vh;overflow:auto}.row{display:flex;align-items:center;gap:8px;border-bottom:1px solid #ddd;padding:10px 0}.pair{flex:1;white-space:pre-wrap;text-align:left;overflow-wrap:anywhere}.row input{width:auto}.muted{color:#555;font-size:14px}#notice{padding:10px;background:#e4e4e4;border-radius:8px;margin-top:10px;white-space:pre-wrap}.hidden{display:none}#messages{height:45vh;overflow:auto;white-space:pre-wrap}.bubble{padding:12px;border-bottom:1px solid #ddd}label{font-weight:600}@media(max-width:700px){.split{grid-template-columns:1fr}}
+</style>
+<header>MSS AI Studio</header>
+<main id="workspace">
+<section><h2>프로필</h2><div class="bar"><select id="profiles" style="width:auto;flex:1" onchange="switchProfile()"></select>
+<button onclick="createProfile()">새 프로필</button><button onclick="exportProfile()">프로필 JSON 내보내기</button></div>
+<label>프로필 JSON 붙여넣기 또는 가져오기</label><textarea id="profilejson" rows="2" placeholder="프로필 JSON을 여기에 붙여넣으세요"></textarea>
+<button onclick="importProfile()">붙여넣은 프로필 가져오기</button><input type="file" id="profilefile" accept=".json" onchange="readProfile()">
+<p class="muted">로그인 없이 모든 프로필을 열 수 있습니다. 같은 PC에서 사용할 때 적합합니다.</p></section>
+<nav id="nav"><button data-tab="chat" class="active">대화</button><button data-tab="models">AI 모델</button><button data-tab="data">학습 데이터</button><button data-tab="setup">설치 및 학습</button></nav>
+<div id="notice">준비 완료</div><div class="bar"><progress id="progress" max="100" value="0" style="flex:1"></progress><span id="percent">0%</span></div>
+<section id="chat"><h2>AI 대화</h2><div class="bar"><select id="model" style="width:auto;flex:1"></select><button class="primary" onclick="start()">모델 실행</button><button onclick="clearHistory()">내 대화 기록 삭제</button></div><div id="messages"></div><textarea id="prompt" placeholder="질문 입력" rows="3"></textarea><div class="bar"><button class="primary" onclick="send()">보내기</button><button onclick="savePair()">마지막 대화 학습 데이터에 추가</button></div></section>
+<section id="models" class="hidden"><h2>AI 모델 다운로드</h2><p class="muted">여러 모델을 체크한 뒤 한 번에 다운로드하세요.</p>
+<div class="bar"><button onclick="checkModels(true)">미설치 전체 선택</button><button onclick="checkModels(false)">선택 해제</button><button class="primary" onclick="batchDownload()">선택 모델 일괄 다운로드</button></div>
+<div id="catalog"></div><hr><button onclick="browse()">Windows에서 GGUF 가져오기</button></section>
+<section id="data" class="hidden"><h2>학습 데이터</h2><div class="split"><div>
+<input id="search" placeholder="질문·답변 검색" oninput="render()"><select id="filter" onchange="render()"><option value="all">전체 정보</option><option value="trained">학습된 정보</option><option value="new">미학습 정보</option></select>
+<div class="bar"><button onclick="selectAll()">검색 결과 선택</button><button onclick="selected.clear();render()">선택 해제</button><button onclick="exportSelected()">체크한 항목 JSON 내보내기</button><button onclick="removeSelected()">선택 삭제</button></div><div id="rows" class="list"></div></div>
+<div><label>질문</label><textarea id="q" rows="3"></textarea><label>답변</label><textarea id="a" rows="6"></textarea>
+<div class="bar"><button class="primary" onclick="add()">추가 / 수정 적용</button><button onclick="resetEditor()">새 항목</button></div>
+<p class="muted">Enter로 적용 · Shift+Enter로 줄바꿈</p>
+<button class="primary" onclick="train()">추가 학습 시작</button><hr>
+<label>JSON 내보내기</label><select id="exportMode"><option value="all">전체 정보</option><option value="trained">학습된 정보</option><option value="new">미학습 정보</option><option value="selected">선택된 정보</option></select><button onclick="exportData()">JSON 저장</button>
+<label>JSON / JSONL 가져오기</label><input type="file" id="file" accept=".json,.jsonl" onchange="importData()">
+</div></div></section>
+<section id="setup" class="hidden"><h2>설치 및 학습</h2><p>Python GPU 학습과 GGUF 채팅 실행 환경을 따로 준비합니다.</p>
+<div class="bar"><button onclick="job('runtime')">채팅용 CUDA · llama.cpp 설치</button><button onclick="job('environment')">PyTorch · Unsloth 학습 환경 설치</button></div>
+<p class="muted">학습은 Python + PyTorch CUDA + Unsloth 4비트 QLoRA를 사용합니다. 채팅용 llama.cpp 설치는 별도입니다.</p>
+<p class="muted">학습 기본 모델은 Qwen3-1.7B입니다. 학습 결과는 adapter 폴더에 저장됩니다. 채팅 모델에 적용하려면 별도 GGUF 변환이 필요합니다.</p><button class="primary" onclick="train()">추가 학습 시작</button></section>
+</main><script>
+const el=id=>document.getElementById(id);let rows=[],selected=new Set(),modelSelected=new Set(),editing=-1,historyAI=[];
+function note(s){el('notice').textContent=s}
+async function api(path,body){let r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let j=await r.json();if(!r.ok)throw Error(j.error);return j}
+async function run(fn){try{await fn()}catch(e){note('오류: '+e.message)}}
+function tab(id){for(const s of ['chat','models','data','setup'])el(s).classList.toggle('hidden',s!==id);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===id))}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.tab));
+const variantCache=new Map(), chosen=new Map();
+async function refresh(){
+  let s=await api('/catalog');rows=s.rows;el('model').replaceChildren(...s.models.map(n=>new Option(n,n)));render();
+  el('catalog').replaceChildren();
+  s.catalog.forEach(n=>{
+    let card=document.createElement('div');card.className='row';
+    let info=document.createElement('div');info.className='pair';
+    let title=document.createElement('b');title.textContent=n;
+    let link=document.createElement('a');link.href='https://huggingface.co/'+s.sources[n][0];link.target='_blank';link.textContent=' 모델 출처 · 이용 조건';
+    let select=document.createElement('select');select.disabled=true;
+    let c=document.createElement('input');c.type='checkbox';c.style.width='auto';c.disabled=true;
+    let b=document.createElement('button');b.textContent='크기 확인';b.onclick=()=>run(load);
+    async function load(){
+      b.disabled=true;b.textContent='확인 중…';
+      try{
+        let v=variantCache.get(n);
+        if(!v){v=await api('/variants?name='+encodeURIComponent(n));variantCache.set(n,v)}
+        let files=v.files,sizes=v.sizes;v=v.variants;
+        select.replaceChildren(...Object.keys(v).map(q=>new Option(q+(sizes[q]?' · '+(sizes[q]/1e9).toFixed(2)+' GB':''),v[q])));
+        if(!select.options.length)throw Error('지원 크기 없음');
+        select.disabled=false;if(chosen.has(n)&&v[chosen.get(n)])select.value=v[chosen.get(n)];else if(v.Q4_K_M)select.value=v.Q4_K_M;
+        b.textContent='다운로드';b.onclick=()=>job('download',select.value);
+        function update(){
+          let old=[...modelSelected].find(k=>k.startsWith(n+'|'));if(old)modelSelected.delete(old);
+          let key=select.value, q=key.split('|')[1];chosen.set(n,q);
+          let fileName=files[q];
+          let exists=s.models.includes(fileName);c.disabled=exists;b.disabled=exists;b.textContent=exists?'설치됨':'다운로드';
+          c.checked=!exists&&window.pendingModels?.has(key)||false;
+          if(c.checked)modelSelected.add(key);
+        }
+        select.onchange=()=>{c.checked=false;update()};
+        c.onchange=()=>{window.pendingModels??=new Set();c.checked?(modelSelected.add(select.value),window.pendingModels.add(select.value)):(modelSelected.delete(select.value),window.pendingModels.delete(select.value))};
+        update();
+      }catch(e){b.textContent='크기 확인';throw e}finally{b.disabled=false}
+    }
+    info.append(title,link,select);card.append(c,info,b);el('catalog').append(card);
+    if(variantCache.has(n))run(load);
+  });note(s.job.status)
+}
+function checkModels(on){document.querySelectorAll('#catalog input[type=checkbox]').forEach(c=>{if(!c.disabled&&c.checked!==on)c.click()})}
+function batchDownload(){run(async()=>{if(!modelSelected.size){note('모델을 체크하세요.');return}
+  if(!confirm(modelSelected.size+'개 모델을 다운로드할까요?'))return;
+  await api('/job',{action:'batch',names:[...modelSelected]});note('일괄 다운로드 시작')
+})}
+function visible(r){let f=el('filter').value,t=el('search').value.toLowerCase();return (f==='all'||(f==='trained')===r.trained)&&(r.question+' '+r.answer).toLowerCase().includes(t)}
+function render(){el('rows').replaceChildren();rows.forEach((r,i)=>{if(!visible(r))return;let d=document.createElement('div');d.className='row';let c=document.createElement('input');c.type='checkbox';c.checked=selected.has(i);c.onchange=()=>c.checked?selected.add(i):selected.delete(i);let b=document.createElement('button');b.className='pair';b.textContent=(r.trained?'학습됨':'미학습')+'\n질문: '+r.question+'\n답변: '+r.answer;b.onclick=()=>{editing=i;el('q').value=r.question;el('a').value=r.answer};let x=document.createElement('button');x.textContent='삭제';x.onclick=()=>{selected.clear();selected.add(i);removeSelected()};d.append(c,b,x);el('rows').append(d)})}
+function resetEditor(){editing=-1;el('q').value=el('a').value='';el('q').focus()}
+async function persist(){await api('/data',{rows:rows.map(({question,answer})=>({question,answer}))});render();note('저장 완료')}
+function add(){run(async()=>{let question=el('q').value.trim(),answer=el('a').value.trim();if(!question||!answer)return;if(editing<0)rows.push({question,answer,trained:false});else rows[editing]={question,answer,trained:false};await persist();resetEditor()})}
+for(const id of ['q','a'])el(id).onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();if(!el('q').value.trim())el('q').focus();else if(!el('a').value.trim())el('a').focus();else add()}};
+function selectAll(){rows.forEach((r,i)=>{if(visible(r))selected.add(i)});render()}
+function removeSelected(){if(!selected.size||!confirm('선택한 항목을 삭제할까요?'))return;rows=rows.filter((r,i)=>!selected.has(i));selected.clear();resetEditor();run(persist)}
+function job(action,name){run(async()=>{if(!confirm('다운로드 또는 설치 작업을 시작할까요?'))return;await api('/job',{action,name});note('작업 시작')})}
+function train(){job('train')}
+function exportData(){run(async()=>{let mode=el('exportMode').value;let data=mode==='selected'?[...selected].map(i=>rows[i]):mode==='all'?rows:rows.filter(r=>r.trained===(mode==='trained'));let blob=new Blob([JSON.stringify(data.map(({question,answer})=>({question,answer})),null,2)],{type:'application/json'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='myai-'+mode+'.json';a.click();URL.revokeObjectURL(a.href)})}
+function exportSelected(){if(!selected.size){note('내보낼 항목을 체크하세요.');return}el('exportMode').value='selected';exportData()}
+function importData(){run(async()=>{let f=el('file').files[0];if(!f)return;let t=await f.text(),v=f.name.endsWith('.jsonl')?t.split(/\r?\n/).filter(Boolean).map(JSON.parse):JSON.parse(t);if(!Array.isArray(v))v=[v];if(!v.every(r=>typeof r.question==='string'&&typeof r.answer==='string'))throw Error('question, answer 필요');rows.push(...v.map(r=>({...r,trained:false})));await persist()})}
+function start(){run(async()=>{await api('/start',{name:el('model').value});note('모델 로딩 중')})}
+function browse(){run(async()=>{await api('/browse-model',{});await refresh()})}
+function bubble(t){let d=document.createElement('div');d.className='bubble';d.textContent=t;el('messages').append(d);el('messages').scrollTop=1e9}
+function send(){run(async()=>{let q=el('prompt').value.trim();if(!q)return;bubble('나: '+q);el('prompt').value='';let m={role:'user',content:q};await api('/history',m);let r=await api('/chat',{messages:[...historyAI.slice(-4),m]});bubble('AI: '+r.answer);let a={role:'assistant',content:r.answer};historyAI.push(m,a);await api('/history',a)})}
+function savePair(){run(async()=>{if(historyAI.length<2)return;rows.push({question:historyAI.at(-2).content,answer:historyAI.at(-1).content,trained:false});await persist()})}
+async function enter(){
+  let me=await api('/me'),list=await api('/profiles');
+  el('profiles').replaceChildren(...list.map(p=>new Option(p.name,p.id)));
+  el('profiles').value=me.user.id;
+  await refresh();historyAI=await api('/history');el('messages').replaceChildren();
+  historyAI.forEach(m=>bubble((m.role==='user'?'나: ':'AI: ')+m.content));
+}
+function switchProfile(){run(async()=>{await api('/profile/select',{id:el('profiles').value});await enter()})}
+function createProfile(){run(async()=>{let name=prompt('새 프로필 이름');if(!name?.trim())return;await api('/profile/create',{name});await enter()})}
+function exportProfile(){run(async()=>{let p=await api('/profile/export');let blob=new Blob([JSON.stringify(p,null,2)],{type:'application/json'});let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='myai-profile.json';a.click();URL.revokeObjectURL(a.href)})}
+function importProfile(){run(async()=>{let p=JSON.parse(el('profilejson').value);await api('/profile/import',{profile:p});el('profilejson').value='';await enter()})}
+async function readProfile(){let f=el('profilefile').files[0];if(f)el('profilejson').value=await f.text()}
+function clearHistory(){run(async()=>{if(!confirm('내 대화 기록을 모두 삭제할까요?'))return;await api('/history/clear',{});historyAI=[];el('messages').replaceChildren()})}
+run(enter);setInterval(()=>run(async()=>{let s=await api('/catalog');note(s.job.status);
+  let p=s.job.percent;el('progress').value=p??0;el('percent').textContent=p==null?(s.job.busy?'작업 중':'대기'):p+'%';
+  if(!s.job.busy&&window.wasBusy){await refresh()}window.wasBusy=s.job.busy}),1000);
+</script></html>
