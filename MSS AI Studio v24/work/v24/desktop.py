@@ -1,0 +1,1362 @@
+from language import tr, preferences
+import json, queue, threading, traceback, subprocess, uuid, time, sys, tempfile
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, font
+from pathlib import Path
+import app
+import catalog
+import math
+import profile_app as profiles
+import core
+from windows_ime import match_composition_font
+from chat_transcript import ChatTranscript
+import urllib.request, webbrowser
+
+import studio_ui as ui
+import personal as tools24
+VERSION = 24
+RELEASE_API = "https://api.github.com/repos/red-clock1234/MSS-AI-STUDIO/releases/latest"
+RELEASE_PAGE = "https://github.com/red-clock1234/MSS-AI-STUDIO/releases"
+
+ROOT=Path(__file__).resolve().parent
+
+class SlideSwitch(tk.Canvas):
+    def __init__(self, parent, command):
+        super().__init__(parent, width=46, height=24, bg="white", highlightthickness=0,
+                         cursor="hand2", takefocus=True)
+        self.bind("<Button-1>", lambda event: command())
+        self.bind("<space>", lambda event: command())
+        self.bind("<FocusIn>", lambda event: self.itemconfigure("outline", outline="#3e557b"))
+        self.bind("<FocusOut>", lambda event: self.itemconfigure("outline", outline=""))
+
+    def display(self, enabled):
+        self.delete("all")
+        color = "#198754" if enabled else "#d5d9e0"
+        self.create_oval(2, 2, 22, 22, fill=color, outline=color)
+        self.create_oval(24, 2, 44, 22, fill=color, outline=color)
+        self.create_rectangle(12, 2, 34, 22, fill=color, outline=color)
+        x = 25 if enabled else 4
+        self.create_oval(x, 4, x+16, 20, fill="white", outline="")
+        self.create_rectangle(0, 0, 45, 23, outline="#3e557b" if self.focus_get() == self else "", tags="outline")
+
+
+class Studio:
+    def __init__(self,root):
+        self.root=root
+        root.title(f"MSS AI Studio · v{VERSION}")
+        root.geometry("1180x800");root.minsize(960,660)
+        root.configure(bg="#ffffff")
+        style=ttk.Style();style.theme_use("clam")
+        ui.theme(style)
+        self.events=queue.Queue();self.busy=False;self.proc=None
+        self.chat_busy = False
+        self.chat_cancelled = False
+        self.blocks_chat = False
+        self.can_cancel_task = False
+        self.exit_pending = False
+        self.cancel_pending = False
+        self.task_started = 0
+        self.last_status = f"{tr("준비 완료")}"
+        self.find_chat=tk.StringVar()
+        self.reference=None
+        self.history=[];self.rows=[];self.edit=-1
+        self.data_undo = []
+        self.training_engine = "unsloth"
+        self.engine_selected = False
+        self.profile=profiles.profiles()[0]
+        root.columnconfigure(1,weight=1);root.rowconfigure(0,weight=1)
+        ui.sidebar(self,root)
+        shell=tk.Frame(root,bg="#ffffff",highlightthickness=0)
+        shell.grid(row=0,column=1,sticky="nsew");shell.columnconfigure(0,weight=1);shell.rowconfigure(1,weight=1)
+        header=ttk.Frame(shell,padding=(24,14));header.grid(row=0,column=0,sticky="ew")
+        self.page_title=tk.StringVar(value=tr("채팅"))
+        ttk.Label(header,textvariable=self.page_title,font=("맑은 고딕",15,"bold")).pack(side="left")
+        self.profile_button=ttk.Button(header,text=tr("프로필"),command=self.show_profile);self.profile_button.pack(side="right")
+        self.content=ttk.Frame(shell);self.content.grid(row=1,column=0,sticky="nsew")
+        self.content.columnconfigure(0,weight=1);self.content.rowconfigure(0,weight=1)
+        self.chat=ttk.Frame(self.content,padding=(24,0,24,12))
+        self.data=ttk.Frame(self.content,padding=(24,0,24,12))
+        self.models=ttk.Frame(self.content,padding=(24,4,24,12))
+        self.downloads=ttk.Frame(self.content,padding=24)
+        self.training_info = ttk.Frame(self.content, padding=24)
+        self.pages={"chat":self.chat,"data":self.data,"models":self.models,"downloads":self.downloads,"training_info":self.training_info}
+        for frame in self.pages.values():frame.grid(row=0,column=0,sticky="nsew")
+        self.profile_window=tk.Toplevel(root);self.profile_window.title(tr("프로필"));self.profile_window.geometry("530x335");self.profile_window.withdraw()
+        self.profile_window.protocol("WM_DELETE_WINDOW",self.profile_window.withdraw)
+        bar=ttk.Frame(self.profile_window,padding=22);bar.pack(fill="both",expand=True)
+        ttk.Label(bar,text=tr("프로필 선택"),font=("맑은 고딕",14,"bold")).pack(anchor="w",pady=(0,12))
+        self.profilebox=ttk.Combobox(bar,state="readonly");self.profilebox.pack(fill="x")
+        self.profilebox.bind("<<ComboboxSelected>>",self.switch)
+        for label,fn in [(f"{tr("개인 맞춤 설정")}",self.personal_settings),(f"{tr("프로필 추가")}",self.newprofile),(f"{tr("프로필데이터 저장")}",self.exportprofile),(f"{tr("프로필 가져오기")}",self.importprofile)]:
+            ttk.Button(bar,text=label,command=fn).pack(fill="x",pady=3)
+        ui.chat_area(self,shell,header,bar,SlideSwitch)
+        self.tools=ui.Tools(self)
+        ui.model_area(self)
+        self.search=tk.StringVar()
+        ttk.Label(self.data,text=tr("저장된 질문·답변 데이터 · 아래 검색창으로 내용을 찾고 항목을 선택해 확인·수정하세요.")).pack(anchor="w",pady=(0,8))
+        search_entry = ttk.Entry(self.data, textvariable=self.search, font=self.input_font)
+        search_entry.pack(fill="x")
+        match_composition_font(search_entry, self.input_font)
+        self.search.trace_add("write",lambda *a:self.render())
+        split=ttk.Panedwindow(self.data,orient="horizontal");split.pack(fill="both",expand=True,pady=8)
+        left=ttk.Frame(split);right=ttk.Frame(split)
+        split.add(left,weight=1);split.add(right,weight=1)
+        self.list=tk.Listbox(left,width=30,bd=0,highlightthickness=1,highlightbackground=ui.BORDER,selectbackground=ui.ACTIVE,selectforeground=ui.INK,font=(ui.FACE,10),selectmode="extended",exportselection=False)
+        sb=ttk.Scrollbar(left,command=self.list.yview);sb.pack(side="right",fill="y");self.list.configure(yscrollcommand=sb.set)
+        self.list.pack(fill="both",expand=True);self.list.bind("<<ListboxSelect>>",self.select)
+        self.list.bind("<Delete>", lambda event: (self.remove(), "break")[1])
+        root.bind("<Control-z>", self.undo_data)
+        self.visible=[]
+        ttk.Button(left,text=tr("선택 삭제"),command=self.remove).pack(side="left")
+        ttk.Button(left,text=tr("선택 JSON 내보내기"),command=lambda:self.export("selected")).pack(side="left")
+        ttk.Label(right,text=tr("질문")).pack(anchor="w")
+        self.q=ttk.Entry(right,font=self.input_font);self.q.pack(fill="x")
+        ttk.Label(right,text=tr("답변")).pack(anchor="w")
+        self.a=tk.Text(right,width=22,bd=0,highlightthickness=1,highlightbackground=ui.BORDER,padx=7,pady=6,height=7,wrap="word",font=self.input_font);self.a.pack(fill="both",expand=True)
+        match_composition_font(self.q, self.input_font)
+        match_composition_font(self.a, self.input_font)
+        self.q.bind("<Return>",lambda e:self.a.focus_set())
+        self.a.bind("<Return>",self.enteradd)
+        ttk.Button(right,text=tr("추가 / 수정 적용"),style="Accent.TButton",command=self.add).pack(side="left")
+        ttk.Button(right,text=tr("새 항목"),command=self.reset).pack(side="left")
+
+        actions = ttk.Frame(self.data)
+        actions.pack(side="bottom", fill="x", pady=(4, 0), before=split)
+        ttk.Button(actions,text=tr("전체 JSON 내보내기"),command=lambda:self.export("all")).pack(side="left")
+        ttk.Button(actions,text=tr("학습데이터 가져오기 (JSON, JSONL, CSV)"),command=self.importdata).pack(side="left",padx=4)
+        ttk.Button(actions,text=tr("추가 학습 시작"),style="Accent.TButton",command=self.train).pack(side="right")
+        ttk.Button(actions,text=tr("선택 항목 학습"),command=self.train_data_selection).pack(side="right",padx=4)
+        exports = ttk.Frame(self.data)
+        exports.pack(side="bottom", fill="x", pady=5, before=actions)
+        ttk.Button(exports,text=tr("학습 모델 GGUF 내보내기"),command=self.exportmodel).pack(side="left")
+        ttk.Button(exports,text=tr("학습 캐시 및 VRAM 해제"), command=self.drop_cache).pack(side="right")
+        ttk.Label(self.downloads, text=tr("공통 실행 환경"), font=("맑은 고딕", 13, "bold")).pack(anchor="w")
+        ttk.Button(self.downloads, text=tr("GGUF 실행 환경 다운로드"), command=self.download_runtime).pack(anchor="w", pady=6)
+        ttk.Button(self.downloads, text=tr("일반 4비트 학습 환경 설치"), command=lambda: self.task(app.trainenv, label=tr("4비트 학습 환경 설치 중"), cancellable=True)).pack(anchor="w", pady=6)
+        ttk.Button(self.downloads, text=tr("Unsloth 가속 환경 설치 · 기본"), command=lambda: self.task(lambda: app.trainenv(accelerated=True), label=tr("Unsloth 가속 환경 설치 중"), cancellable=True)).pack(anchor="w", pady=6)
+        ttk.Button(self.downloads, text=tr("모델 탭 열기"), command=lambda: self.show_page("models")).pack(anchor="w")
+        ttk.Button(self.downloads, text=tr("설치 로그 보기"), command=lambda: self.logs("training-install.log")).pack(anchor="w", pady=(20, 0))
+        ttk.Button(self.downloads, text=tr("에러 로그 보기 · 복사"), command=self.logs).pack(anchor="w", pady=6)
+        self.download_detail = tk.StringVar()
+        ttk.Label(self.downloads, textvariable=self.download_detail, wraplength=610).pack(anchor="w", pady=(8, 0))
+        self.info_model = ttk.Combobox(self.training_info, values=app.MODELS, state="readonly")
+        self.info_model.current(0)
+        self.info_model.pack(fill="x")
+        self.info_model.bind("<<ComboboxSelected>>", lambda event: self.load_training_info())
+        self.info_list = tk.Listbox(self.training_info, bd=0,highlightthickness=1,highlightbackground=ui.BORDER,selectbackground=ui.ACTIVE,selectforeground=ui.INK,font=(ui.FACE,10), exportselection=False)
+        self.info_list.pack(fill="both", expand=True, pady=8)
+        ttk.Button(self.training_info, text=tr("선택 기록의 질문·답변 수정 후 학습"), command=self.edit_training_info).pack(anchor="w")
+        tools24.track(self)
+        self.read_model_settings()
+        self.reload();self.loadchat();self.show_page("chat")
+        self.startup_timer = root.after(350, self.auto_start_model)
+        root.protocol("WM_DELETE_WINDOW",self.close)
+        self.poll_timer = root.after(100, self.poll)
+        self.update_timer = root.after(1500, self.check_update)
+
+    def show_page(self,key):
+        self.tools.hide()
+        self.page = key
+        self.pages[key].tkraise()
+        self.page_title.set({"chat":f"{tr("채팅")}","data":f"{tr("데이터")}","models":f"{tr("모델")}","downloads":f"{tr("설치")}","training_info":f"{tr("학습 정보")}"}[key])
+        for k,button in self.navbuttons.items():
+            button.active = k == key
+            button.draw()
+        if key == "chat":
+            self.more_tools.pack_forget()
+            self.chat_actions.pack(side="right",padx=8)
+            self.prompt.focus_set()
+        else:
+            self.chat_actions.pack_forget()
+            self.more_tools.pack(side="right",padx=6)
+        self.arrange_chat()
+        if key == "models":self.refresh_model_readiness()
+        if key == "training_info":
+            family = app.model_family(self.model.get())
+            if family:
+                self.info_model.set(family)
+            self.load_training_info()
+
+    def text_editor(self, parent, title, fields, actions):
+        window = tk.Toplevel(parent)
+        window.title(title)
+        window.geometry("650x420")
+        window.transient(parent)
+        panel = ttk.Frame(window, padding=16)
+        panel.pack(fill="both", expand=True)
+        editors = []
+        for label, value in fields:
+            ttk.Label(panel, text=label).pack(anchor="w")
+            entry = tk.Text(panel, height=6, wrap="word", undo=True, font=self.input_font)
+            entry.pack(fill="both", expand=True, pady=(3, 9))
+            entry.insert("1.0", value)
+            match_composition_font(entry, self.input_font)
+            editors.append(entry)
+        for label, handler in actions:
+            ttk.Button(panel, text=label, command=lambda fn=handler: fn(window, [entry.get("1.0", "end-1c").strip() for entry in editors])).pack(side="left", padx=(0, 6))
+        editors[0].focus_set()
+        return window
+
+    def personal_settings(self):
+        if not self.can_switch_chat():
+            return
+        def save(window, values):
+            updated = dict(self.profile, personal_settings=values[0], messages=self.history, draft=self.prompt.get())
+            profiles.save_profile(updated)
+            self.profile = updated
+            window.destroy()
+        def add_to_training(window, values):
+            if values[0]:
+                self.save_chat_pairs([{"question": "내가 원하는 답변 방식과 개인 맞춤 설정은 무엇인가요?", "answer": values[0]}])
+                window.destroy()
+                self.profile_window.withdraw()
+                self.show_page("data")
+        window = self.text_editor(self.profile_window, tr("개인 맞춤 설정"), [(tr("답변에 적용할 설정"), self.profile.get("personal_settings", ""))],
+                                  [(tr("개인 맞춤 설정 저장"), save), (tr("학습 데이터 추가"), add_to_training)])
+        window.grab_set()
+
+    def load_training_info(self):
+        model = self.info_model.get()
+        self.info_records = app.training_records(model)
+        self.info_list.delete(0, "end")
+        for pair in self.info_records:
+            self.info_list.insert("end", f"{tr('질문 ')}{' '.join(pair['question'].split())[:42]}{tr('  |  답변 ')}{' '.join(pair['answer'].split())[:62]}")
+        if not self.info_records:
+            self.info_list.insert("end", tr("확인할 수 있는 학습 기록이 없습니다."))
+
+    def edit_training_info(self):
+        selected = self.info_list.curselection()
+        if not selected or not self.info_records:
+            return
+        model = self.info_model.get()
+        pair = self.info_records[selected[0]]
+        def retrain(window, values):
+            if all(values) and self.train([{"question": values[0], "answer": values[1]}], parent=window, fixed_model=model):
+                window.destroy()
+        self.text_editor(self.root, f"{tr("학습 정보 변경")}", [(f"{tr("질문")}", pair["question"]), (f"{tr("답변")}", pair["answer"])], [(f"{tr("수정한 내용으로 추가 학습")}", retrain)])
+
+    def show_profile(self):
+        self.profile_window.deiconify();self.profile_window.lift()
+
+    def toggle_options(self):
+        if self.options.winfo_manager():
+            self.options.pack_forget()
+        else:
+            self.options.pack(before=self.messages,fill="x")
+
+    def arrange_chat(self):
+        chatting = getattr(self, "page", "chat") == "chat"
+        center = chatting and not self.history
+        self.shell.rowconfigure(1,uniform="center" if center else "")
+        self.shell.rowconfigure(3,weight=1 if center else 0,uniform="center" if center else "")
+        if not chatting:
+            self.composer.grid_remove()
+            return
+        self.composer.grid()
+        if not self.history:
+            self.arrows.pack_forget()
+            self.hero.place(relx=.5,rely=1,anchor="s",y=-8)
+        else:
+            self.hero.place_forget()
+            if not self.arrows.winfo_manager():
+                self.arrows.pack(side="bottom",anchor="e",before=self.messages,pady=(5,0))
+
+    def run_or_choose(self):
+        if self.model.get():
+            self.start()
+        else:
+            self.show_page("models")
+
+    def open_commands(self):
+        anchor=self.plus if self.page=="chat" else self.more_tools
+        self.tools.toggle(anchor)
+
+    def command_help(self):
+        messagebox.showinfo(f"{tr("도움말")}", f"{tr("모델 탭에서 용도와 크기를 함께 선택하면 조건에 맞는 모델 2개가 표시됩니다. 모델을 고르고 모델 다운로드를 누르면 채팅과 학습에 필요한 파일을 함께 받습니다. 모델 사용을 누르면 채팅과 추가 학습에 같은 모델을 선택합니다.\n\n")}"
+                            f"{tr("처음 한 번은 설치에서 채팅에 필요한 GGUF 실행 환경과 추가 학습에 필요한 Unsloth 가속 환경을 준비하세요. 학습은 채팅 또는 데이터에서 시작합니다. 같은 모델은 마지막 학습 후 5분간 재사용하며 채팅 모델을 실행하면 해제됩니다. 추론 스위치는 전환을 지원하는 템플릿에서만 동작합니다.\n\n")}"
+                            f"{tr("채팅방 삭제는 현재 열린 대화를 삭제합니다. 대화 데이터 자동 저장은 기본으로 꺼져 있습니다. 채팅 상단의 대화 설정에서 자동 저장과 새 답변으로 이동을 각각 켜거나 끌 수 있습니다. 맨 위와 맨 아래 버튼은 이동 설정과 관계없이 사용할 수 있습니다.\n\n")}"
+                            f"{tr("입력창 명령어\n/json  전체 JSON 역출력\n/model  학습 모델 GGUF 역출력\n/train-file  파일 가져오기 후 추가 학습\n/import  학습데이터 가져오기 (JSON, JSONL, CSV)\n/train  저장된 데이터로 학습\n/save  마지막 대화 저장")}", parent=self.root)
+
+    def train_file(self):
+        if self.busy or self.chat_busy or self.exit_pending:
+            messagebox.showinfo(tr("작업 중"), tr("현재 작업이 끝난 뒤 다시 시도하세요."), parent=self.root)
+            return
+        if self.importdata():self.train()
+
+    def check_update(self):
+        def check():
+            try:
+                req=urllib.request.Request(RELEASE_API,headers={"User-Agent":"MSS-AI-Studio"})
+                with urllib.request.urlopen(req,timeout=8) as r: release=json.load(r)
+                import re
+                tag=release.get("tag_name","")
+                match=re.fullmatch(r"v?(\d+)",tag)
+                if match and int(match.group(1))>VERSION:
+                    self.events.put(("update",tag))
+            except Exception:
+                pass
+        threading.Thread(target=check,daemon=True).start()
+
+    def task(self, fn, done=None, *, label=tr("작업 중"), blocks_chat=False, cancellable=False):
+        if self.busy or self.exit_pending or (blocks_chat and self.chat_busy):
+            messagebox.showinfo(tr("작업 중"), tr("현재 작업이 끝난 뒤 다시 시도하세요."), parent=self.root)
+            return False
+        self.busy = True
+        self.blocks_chat = blocks_chat
+        self.can_cancel_task = cancellable
+        app.cancel_download.clear()
+        self.task_started = time.monotonic()
+        app.jobs.update(status=label, percent=None, detail="")
+        self.refresh_status()
+        def run():
+            try: self.events.put(("done",(done,fn())))
+            except app.DownloadCancelled: self.events.put(("cancelled", None))
+            except Exception as error: self.events.put(("error",(str(error), traceback.format_exc())))
+        threading.Thread(target=run,daemon=True).start()
+        return True
+
+    def cancel_task(self):
+        if self.busy and self.can_cancel_task:
+            app.cancel_download.set()
+            self.refresh_status()
+        elif self.chat_busy and not self.chat_cancelled and self.proc and self.proc.poll() is None:
+            self.chat_cancelled = True
+            self.proc.terminate()
+            self.refresh_status()
+
+    def drop_cache(self):
+        def release():
+            app.worker.release()
+            return f"{tr("학습 모델과 토큰 캐시를 해제했습니다.")}"
+        self.task(release, label=tr("학습 메모리 해제 중"))
+
+    def toggle_thinking(self):
+        self.reasoning_mode.set(not self.reasoning_mode.get())
+        self.sync_thinking()
+        self.remember_chat_model()
+
+    def sync_thinking(self):
+        enabled = self.reasoning_mode.get()
+        self.think_switch.display(enabled)
+        self.think_label.set(f"{tr("추론 ")}" + (f"{tr("켜짐")}" if enabled else f"{tr("꺼짐")}"))
+
+    def refresh_status(self):
+        labels = []
+        percent = app.jobs.get("percent") if self.busy else None
+        self.messages.waiting(self.chat_busy and not self.chat_cancelled)
+        if (self.busy and self.can_cancel_task) or self.chat_busy:
+            if not self.cancel_button.winfo_manager():
+                self.cancel_button.pack(side="right",before=self.exit_button,padx=(6,0))
+        else:
+            self.cancel_button.pack_forget()
+        if self.busy:
+            minutes, seconds = divmod(int(time.monotonic() - self.task_started), 60)
+            progress = f" · {percent}% · ETA {app.eta()}" if percent is not None else ""
+            labels.append(f"{app.jobs['status']}{progress}{tr(' · 경과 ')}{minutes}:{seconds:02d}")
+        if self.chat_cancelled:
+            labels.append(tr("채팅 답변 취소 중"))
+        if self.cancel_pending:
+            labels.append(tr("작업 중단 및 종료 준비 중"))
+        elif self.exit_pending:
+            labels.append(tr("작업 종료 후 자동으로 닫기"))
+        elif self.busy and app.cancel_download.is_set():
+            labels.append(tr("작업 취소 요청 중"))
+        can_stop_job = self.busy and self.can_cancel_task and not app.cancel_download.is_set()
+        can_stop_reply = self.chat_busy and not self.chat_cancelled and not (self.busy and self.can_cancel_task)
+        self.cancel_button.configure(state="normal" if can_stop_job or can_stop_reply else "disabled")
+        self.status.set("  |  ".join(labels) if labels else ("" if self.chat_busy else self.last_status))
+        self.download_detail.set(app.jobs.get("detail", "") if self.busy else "")
+
+    def poll(self):
+        self.poll_timer = None
+        try:
+            while True:
+                kind,value=self.events.get_nowait()
+                if kind in ("done", "error", "cancelled"):
+                    self.busy = self.blocks_chat = self.can_cancel_task = False
+                    app.cancel_download.clear()
+                    self.refresh_model_readiness()
+                if kind in ("chat_done", "chat_error"):
+                    self.messages.waiting(False)
+                if kind in ("chat_done", "chat_error") and self.chat_cancelled:
+                    self.chat_busy = self.chat_cancelled = False
+                    self.last_status = f"{tr("채팅 답변을 취소했습니다. 계속하려면 모델을 실행하세요.")}"
+                    continue
+                if kind=="done":
+                    callback,result=value
+                    self.last_status = result if isinstance(result, str) else f"{tr("작업 완료")}"
+                    if callback: callback(result)
+                elif kind=="error":
+                    summary, trace = value
+                    (ROOT/"error.log").write_text(trace,encoding="utf-8")
+                    self.last_status = f"{tr("작업 오류 · 설치에서 에러 로그 보기")}"
+                    if not self.exit_pending:
+                        messagebox.showerror(tr("작업 오류"), summary[-2600:] + tr("\n\n설치에서 복사 가능한 에러 로그를 확인할 수 있습니다."), parent=self.root)
+                elif kind == "cancelled":
+                    self.last_status = f"{tr("작업을 취소했습니다.")}"
+                elif kind=="reference":
+                    self.reference=value[1]
+                    self.last_status=tr("학습 기록 참고")+" · "+value[0]+"  ↗"
+                elif kind == "chat_done":
+                    self.chat_busy = False
+                    self.history.append({"role": "assistant", "content": value})
+                    self.messages.append("assistant", value)
+                    try:
+                        self.savehistory()
+                        if self.profile.get("auto_save_data") is True:
+                            self.save_chat_pairs(self.chat_pairs(self.history[-2:]))
+                    except OSError as error:
+                        self.last_status = f"{tr("채팅 또는 데이터 저장 오류")}"
+                        messagebox.showerror(tr("저장 오류"), str(error), parent=self.root)
+                elif kind == "chat_error":
+                    self.chat_busy = False
+                    self.messages.append("system", tr("답변을 받지 못했습니다. ") + value)
+                elif kind=="update":
+                    win=tk.Toplevel(self.root);win.title(tr("업데이트 권장"))
+                    ttk.Label(win,text=value+tr(" 새 버전이 있습니다.")).pack(padx=22,pady=16)
+                    row=ttk.Frame(win);row.pack(padx=12,pady=10)
+                    def open_release():
+                        win.destroy();webbrowser.open(RELEASE_PAGE)
+                    ttk.Button(row,text=tr("지금 업데이트"),command=open_release).pack(side="left")
+                    ttk.Button(row,text=tr("나중에"),command=win.destroy).pack(side="left",padx=8)
+        except queue.Empty: pass
+        if self.exit_pending and not (self.busy or self.chat_busy):
+            self.finish_close()
+            return
+        self.refresh_status()
+        self.poll_timer = self.root.after(100, self.poll)
+    def reload(self):
+        self.profilelist=profiles.profiles()
+        self.profilebox["values"]=[p["name"] for p in self.profilelist]
+        self.sync_profile_picker()
+        model_names = core.models()
+        current_model = self.model.get() or self.last_chat_model
+        self.model["values"] = model_names
+        self.run_button.configure(text=tr("실행") if model_names else tr("모델 찾기"),width=6 if model_names else 11)
+        self.welcome.set(tr("궁금한 내용을 입력해 보세요.") if self.proc and self.proc.poll() is None else
+                         f"{tr("아래에서 모델을 실행하고 대화를 시작하세요.")}" if model_names else f"{tr("모델 찾기에서 첫 모델을 선택하세요.")}")
+        if not model_names:
+            self.model.pack_forget()
+        else:
+            if not self.model.winfo_manager():
+                self.model.pack(side="right",padx=(12,0))
+            self.model.current(model_names.index(current_model) if current_model in model_names else 0)
+        self.refresh_model_readiness()
+        try: self.rows=core.rows()
+        except Exception: self.rows=[]
+        self.visible=[];self.render()
+    def sync_profile_picker(self):
+        self.profilebox.current(next((i for i,p in enumerate(self.profilelist) if p["id"]==self.profile["id"]),0))
+
+    def can_switch_chat(self):
+        if self.chat_busy or self.exit_pending:
+            messagebox.showinfo(tr("채팅"), tr("현재 답변이 완료된 뒤 채팅을 전환하세요."), parent=self.root)
+            return False
+        return True
+
+    def switch(self,event=None):
+        selected = self.profilebox.current()
+        if selected < 0 or self.profilelist[selected]["id"] == self.profile["id"]:
+            return
+        if not self.can_switch_chat():
+            self.sync_profile_picker()
+            return
+        self.savehistory()
+        profile_id = self.profilelist[selected]["id"]
+        self.profilelist = profiles.profiles()
+        self.profile = next(p for p in self.profilelist if p["id"] == profile_id)
+        self.sync_profile_picker()
+        self.loadchat()
+
+    def newprofile(self):
+        if not self.can_switch_chat():
+            return
+        from tkinter.simpledialog import askstring
+        name=askstring(tr("프로필"),tr("프로필 이름"))
+        if name:
+            self.savehistory()
+            self.profile={"id":uuid.uuid4().hex,"name":name,"messages":[]}
+            profiles.save_profile(self.profile);self.reload();self.loadchat()
+
+    def chat_title(self, chat):
+        if chat.get("title"):return str(chat["title"])[:64]
+        first = next((m["content"] for m in chat["messages"] if m["role"] == "user"), chat.get("draft", ""))
+        return " ".join(first.split())[:44] or f"{tr("새 채팅")}"
+
+    def refresh_chat_picker(self):
+        tools24.recent(self)
+
+    def change_chat(self, archive_index=None):
+        if not self.can_switch_chat():
+            self.refresh_chat_picker()
+            return
+        archive = self.profile.setdefault("chat_archive", [])
+        next_chat = archive.pop(archive_index) if archive_index is not None else {"messages": [], "draft": ""}
+        draft = self.prompt.get()
+        if self.history or draft.strip() or self.profile.get("title"):
+            archive.append(dict(messages=self.history,draft=draft,title=self.profile.get("title",""),updated=self.profile.get("updated","")))
+        self.profile.update(messages=next_chat["messages"], title=next_chat.get("title",""), updated=next_chat.get("updated",""), draft=next_chat.get("draft", ""))
+        profiles.save_profile(self.profile)
+        self.loadchat()
+        self.prompt.focus_set()
+
+    def new_chat(self):
+        self.change_chat()
+
+    def open_chat(self, event=None):
+        selection = self.chat_picker.current()
+        if selection > 0:
+            self.change_chat(-selection)
+
+    def delete_chat(self):
+        if not self.can_switch_chat():
+            return
+        draft = self.prompt.get()
+        if not self.history and not draft.strip() and not self.profile.get("title"):
+            messagebox.showinfo(tr("채팅방 삭제"), tr("현재 채팅방에 삭제할 대화가 없습니다."), parent=self.root)
+            return
+        title = self.chat_title(dict(self.profile,messages=self.history,draft=draft))
+        if not messagebox.askyesno(tr("채팅방 삭제"), f"‘{title}{tr('’ 채팅방과 작성 중인 글을 삭제할까요?')}", parent=self.root):
+            return
+        archive = list(self.profile.get("chat_archive", []))
+        next_chat = archive.pop() if archive else {"messages": [], "draft": ""}
+        new_profile = dict(self.profile, chat_archive=archive, messages=next_chat["messages"], title=next_chat.get("title",""), updated=next_chat.get("updated",""), draft=next_chat.get("draft", ""))
+        try:
+            profiles.save_profile(new_profile)
+        except OSError as error:
+            messagebox.showerror(tr("채팅방 삭제 오류"), str(error), parent=self.root)
+            return
+        self.profile = new_profile
+        self.loadchat()
+
+    def show_reference(self):
+        if self.reference and self.last_status.startswith(tr("학습 기록 참고")):
+            messagebox.showinfo(tr("학습 기록 참고"),self.reference["question"]+"\n\n"+self.reference["answer"][:1600],parent=self.root)
+
+    def loadchat(self):
+        if self.reference:
+            self.reference=None
+            self.last_status=tr("준비 완료")
+        self.history = list(self.profile["messages"])
+        self.refresh_auto_save_label()
+        self.prompt.delete(0, "end")
+        self.prompt.insert(0, self.profile.get("draft", ""))
+        self.refresh_chat_picker()
+        self.messages.clear()
+        self.profile_button.configure(text=tr("프로필 · ") + self.profile["name"][:10])
+        self.arrange_chat()
+        self.messages.restore(self.history)
+
+    def read_model_settings(self):
+        try:
+            settings = json.loads((ROOT / "model-settings.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            settings = {}
+        self.last_chat_model = settings.get("chat_model", "")
+        engine = settings.get("training_engine")
+        if settings.get("engine_selected_v22") and engine in ("standard", "unsloth"):
+            self.engine_selected = True
+            self.training_engine = engine
+        self.reasoning_mode.set(settings.get("reasoning_mode") is True)
+        self.sync_thinking()
+        self.follow_output.set(settings.get("follow_output") is not False)
+        self.refresh_output_follow()
+
+    def remember_chat_model(self, event=None):
+        self.last_chat_model = self.model.get() or self.last_chat_model
+        data = {"chat_model": self.last_chat_model, "reasoning_mode": self.reasoning_mode.get(),
+                "follow_output": self.follow_output.get(), "training_engine": self.training_engine, "engine_selected_v22": self.engine_selected}
+        path = ROOT / "model-settings.json"
+        temp = path.with_suffix(".tmp")
+        try:
+            temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            temp.replace(path)
+        except OSError as error:
+            messagebox.showerror(tr("모델 설정 저장 오류"), str(error), parent=self.root)
+
+    def auto_start_model(self):
+        if self.model.get() and app.runtime_ready() and not self.busy:
+            self.start()
+
+    def start(self):
+        name=self.model.get()
+        if not name: return
+        if self.running_model == name and self.proc and self.proc.poll() is None:
+            self.last_status = f"{name}{tr(' 실행 중')}"
+            self.refresh_status()
+            return
+        if self.busy or self.chat_busy or self.exit_pending:
+            messagebox.showinfo(tr("모델"), tr("진행 중인 모델 작업이 끝난 뒤 실행하세요."), parent=self.root)
+            return
+        self.remember_chat_model()
+        def run():
+            app.worker.release()
+            exe=ROOT/"runtime"/"llama-server.exe"
+            if not app.runtime_ready():
+                raise FileNotFoundError(tr("왼쪽 아래 설치에서 GGUF 실행 환경을 다운로드하세요."))
+            if self.proc and self.proc.poll() is None:
+                self.proc.terminate()
+                self.proc.wait(timeout=15)
+            log = ROOT / "model-server.log"
+            with log.open("wb") as output:
+                self.proc=subprocess.Popen([str(exe),"-m",str(ROOT/"models"/name),"--host","127.0.0.1","--port","8080","-ngl","99","-c","2048"],
+                    cwd=exe.parent,stdout=output,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                deadline = time.monotonic() + 180
+                while time.monotonic() < deadline:
+                    app.check_cancel()
+                    if self.proc.poll() is not None:
+                        raise RuntimeError(tr("모델 실행 실패.\n") + app.log_tail(log, 1800))
+                    try:
+                        urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=1).close()
+                    except OSError:
+                        if app.cancel_download.wait(1):
+                            app.check_cancel()
+                    else:
+                        app.check_cancel()
+                        return f"{tr('채팅 모델 실행 중 · ')}{name}"
+                raise TimeoutError(tr("모델 로딩 시간 초과. 설치에서 모델 실행 로그를 확인하세요."))
+            except Exception:
+                if self.proc.poll() is None:
+                    self.proc.terminate()
+                    self.proc.wait(timeout=15)
+                raise
+        def ready(_):
+            self.running_model = name
+            self.welcome.set(tr("궁금한 내용을 입력해 보세요."))
+        self.task(run, ready,
+                  label=tr("채팅 모델 실행 중"), blocks_chat=True, cancellable=True)
+
+    def send(self):
+        q=self.prompt.get().strip()
+        if not q or self.exit_pending:return
+        commands={"/json":lambda:self.export("all"),"/model":self.exportmodel,"/train-file":self.train_file,"/import":self.importdata,"/train":self.train,"/save":self.savepair,"/help":self.command_help}
+        if q in commands:
+            self.prompt.delete(0,"end");commands[q]();return
+        self.show_page("chat")
+        if self.chat_busy or self.blocks_chat:
+            messagebox.showinfo(tr("채팅"), tr("현재 모델 작업이 끝난 뒤 메시지를 보낼 수 있습니다."), parent=self.root)
+            return
+        if not self.proc or self.proc.poll() is not None:
+            messagebox.showinfo(tr("모델"),tr("먼저 모델을 실행하세요."));return
+        if self.running_model != self.model.get():
+            messagebox.showinfo(tr("모델"), tr("현재 선택한 모델을 실행한 뒤 메시지를 보내세요."), parent=self.root)
+            return
+        self.prompt.delete(0, "end")
+        if not self.history:
+            self.messages.clear()
+        self.messages.append("user", q)
+        self.profile["updated"]=time.strftime("%m/%d %H:%M")
+        self.history.append({"role":"user","content":q});self.arrange_chat();self.savehistory()
+        personal = self.profile.get("personal_settings", "")
+        self.reference=None
+        history=list(self.history)
+        family=app.model_family(self.running_model)
+        mode=preferences["reply"]
+        self.refresh_chat_picker()
+        self.last_status=tr("준비 완료")
+        self.chat_busy = True
+        self.refresh_status()
+        reasoning = self.reasoning_mode.get()
+        def reply():
+            try:
+                answer,match=tools24.learned_reply(history,family,personal,mode,reasoning)
+                if match:self.events.put(("reference",(family,match)))
+                self.events.put(("chat_done",answer))
+            except Exception as error:
+                self.events.put(("chat_error", str(error)))
+        threading.Thread(target=reply, daemon=True).start()
+
+    def savehistory(self):
+        self.profile.update(messages=self.history, draft=self.prompt.get())
+        profiles.save_profile(self.profile)
+
+    def refresh_auto_save_label(self):
+        state = f"{tr("켜짐")}" if self.profile.get("auto_save_data") is True else f"{tr("꺼짐")}"
+        self.auto_switch.display(state == tr("켜짐"))
+        self.auto_save_label.set(f"{tr('대화 데이터 자동 저장 · ')}{state}")
+
+    def toggle_auto_save_data(self):
+        updated = dict(self.profile, messages=self.history, draft=self.prompt.get(),
+                       auto_save_data=self.profile.get("auto_save_data") is not True)
+        try:
+            profiles.save_profile(updated)
+        except OSError as error:
+            messagebox.showerror(tr("저장 오류"), str(error), parent=self.root)
+            return
+        self.profile = updated
+        self.refresh_auto_save_label()
+
+    def refresh_output_follow(self):
+        enabled = self.follow_output.get()
+        self.follow_switch.display(enabled)
+        self.messages.set_auto_follow(enabled)
+        self.follow_label.set(f"{tr("새 답변으로 자동 이동 · ")}" + (f"{tr("켜짐")}" if enabled else f"{tr("꺼짐")}"))
+
+    def toggle_output_follow(self):
+        self.follow_output.set(not self.follow_output.get())
+        self.refresh_output_follow()
+        self.remember_chat_model()
+
+    def download_runtime(self):
+        if app.runtime_ready():
+            self.last_status = f"{tr("GGUF 실행 환경이 이미 설치되어 있습니다.")}"
+            self.refresh_status()
+            return
+        running_model = self.proc
+        if running_model and running_model.poll() is None:
+            if not messagebox.askyesno(tr("다운로드"), tr("GGUF 실행 환경을 교체하려면 실행 중인 채팅 모델을 종료해야 합니다. 계속할까요?"), parent=self.root):
+                return
+
+        def install_runtime():
+            if running_model and running_model.poll() is None:
+                running_model.terminate()
+                running_model.wait(timeout=15)
+            return app.runtime()
+
+        self.task(install_runtime, label=tr("GGUF 실행 환경 다운로드 중"), blocks_chat=True, cancellable=True)
+    def variants(self):
+        name=self.family.get()
+        if not name:
+            return
+        def done(v):
+            if name != self.family.get():
+                return
+            self.variantkeys=list(v.values())
+            if v:
+                self.choices.pack(side="right",before=self.table_frame,fill="y",padx=(8,0))
+            else:
+                self.choices.pack_forget()
+            self.choices.delete(0,"end")
+            for q,key in v.items():
+                size=app.VARIANT_SIZES.get(key,0)
+                self.choices.insert("end",q+(f" · {size/1e9:.2f} GB" if size else ""))
+        def fetch():
+            result = app.variants(name)
+            app.check_cancel()
+            return result
+        self.task(fetch, done, label=tr("모델 파일 목록 확인 중"), cancellable=True)
+
+    def from_table(self,event=None):
+        selection=self.table.selection()
+        if selection and self.family.get()!=selection[0]:
+            self.family.set(selection[0])
+            self.change_family()
+
+    def filter_models(self,event=None,*,legacy=False,target=None):
+        if legacy:
+            self.category.set("")
+            self.purpose.set("")
+        else:
+            if not self.category.get(): self.category.set("전체")
+            if not self.purpose.get(): self.purpose.set("전체")
+        names=app.LEGACY if legacy else catalog.filtered(self.purpose.get(), self.category.get())
+        current=target or self.family.get()
+        self.filter_count.set((f"{tr("이전 모델")}" if legacy else f"{tr("모델")}") + f" {len(names)}{tr('개')}")
+        self.family["values"]=names
+        self.family.set(current if current in names else names[0])
+        self.table.delete(*self.table.get_children())
+        for name in names:
+            if name in catalog.PICKS:
+                _, role, size, train, *_ = catalog.PICKS[name]
+                cells=(name,tr(role),f"{size/1e9:.2f} GB",f"{train:.2f} GB")
+            else:
+                cells=(name,tr("이전"),"—","—")
+            self.table.insert("", "end",iid=name,values=cells)
+        self.change_family()
+
+    def change_family(self, event=None):
+        name=self.family.get()
+        if self.table.selection()!=(name,):
+            self.table.selection_set(name)
+            self.table.focus(name)
+            self.table.see(name)
+        self.variantkeys=[]
+        self.choices.delete(0,"end")
+        self.choices.pack_forget()
+        self.refresh_model_readiness()
+
+    def refresh_model_readiness(self):
+        family = self.family.get()
+        files = core.models()
+        if app.model_bundle_ready(family, files):
+            text = f"{tr("모델 파일 준비 완료")}"
+        elif any(app.model_family(file) == family for file in files):
+            text = f"{tr("채팅 실행 가능 · 모델 다운로드로 나머지 파일 준비")}"
+        else:
+            text = f"{tr("모델 다운로드로 채팅과 학습에 필요한 파일 받기")}"
+        if family in catalog.PICKS:
+            band, role, size, train, score, _ = catalog.PICKS[family]
+            self.spec.set(f"{band}  ·  {tr(role)}  ·  Q4_K_M {size/1e9:.2f}{tr(' GB  ·  학습 가중치 약 ')}{train:.2f} GB"
+                          f"{tr('\n원본 평가  ')}{tr(score)}{tr('  ·  2K KV 추정 ')}{catalog.KV_MIB[family]} MiB")
+        else:
+            self.spec.set(tr("이전 모델  ·  기존 파일 및 학습 기록 호환"))
+        self.model_readiness.set(text)
+
+    def download(self):
+        family = self.family.get()
+        keys = [self.variantkeys[i] for i in self.choices.curselection()]
+        existing = self.catalog_file(family, keys)
+
+        if family in catalog.PICKS and not keys and not existing:
+            _, _, size, train, _, _ = catalog.PICKS[family]
+            if not app.missing_training_model_files(model=family):
+                train = 0
+            if not messagebox.askyesno(f"{tr("모델 다운로드")}", f"{tr('기본 채팅 파일과 필요한 학습 가중치는 약 ')}{size/1e9+train:.2f}{tr(' GB입니다. ')}"
+                    f"{tr("학습 중에는 추가 VRAM이 필요합니다. 다운로드할까요?")}", parent=self.root):
+                return
+
+        def acquire():
+            if existing and not keys:
+                app.download_training_model(family)
+                return existing
+            return app.download_model_bundle(family, keys)
+
+        def ready(filename):
+            self.reload()
+            if not self.chat_busy and not self.exit_pending:
+                self.model.set(filename)
+                self.remember_chat_model()
+            self.last_status = f"{family}{tr(' 모델 준비 완료')}"
+            self.refresh_model_readiness()
+
+        self.task(acquire, ready, label=f"{family}{tr(' 모델 다운로드 중')}", cancellable=True)
+
+    def catalog_file(self, family, keys=()):
+        installed = core.models()
+        selected = [app.VARIANTS[key][1] for key in keys if key in app.VARIANTS]
+        if selected:
+            return next((file for file in selected if file in installed), None)
+        default_file = app.MODEL_SOURCES[family][1]
+        if default_file in installed:
+            return default_file
+        current_file = self.model.get()
+        if current_file in installed and app.model_family(current_file) == family:
+            return current_file
+        return next((file for file in installed if app.model_family(file) == family), None)
+
+    def select_catalog(self, family):
+        self.category.set("전체")
+        self.purpose.set("전체")
+        self.filter_models(legacy=family in app.LEGACY,target=family)
+        self.show_page("models")
+
+    def use_catalog_model(self):
+        if self.chat_busy or self.blocks_chat or self.exit_pending:
+            messagebox.showinfo(tr("모델"), tr("진행 중인 모델 작업이 끝난 뒤 전환하세요."), parent=self.root)
+            return
+        keys = [self.variantkeys[i] for i in self.choices.curselection()]
+        filename = self.catalog_file(self.family.get(), keys)
+        if not filename:
+            messagebox.showinfo(tr("모델"), tr("모델 다운로드를 눌러 선택한 모델을 준비하세요."), parent=self.root)
+            return
+        self.model.set(filename)
+        self.remember_chat_model()
+        self.show_page("chat")
+        if app.runtime_ready() and not self.busy:
+            self.start()
+        elif not app.runtime_ready():
+            self.last_status = f"{tr("모델 선택 완료 · 설치에서 GGUF 실행 환경을 준비하세요.")}"
+            self.refresh_status()
+
+    def importmodel(self):
+        f=filedialog.askopenfilename(filetypes=[("GGUF","*.gguf")])
+        if not f:return
+        dest=ROOT/"models"/Path(f).name
+        if dest.exists():messagebox.showinfo(tr("모델"),tr("같은 이름의 파일이 있습니다."));return
+        def copy():
+            dest.parent.mkdir(exist_ok=True)
+            tmp = dest.with_suffix(".gguf.part")
+            try:
+                total = Path(f).stat().st_size
+                with Path(f).open("rb") as source, tmp.open("wb") as output:
+                    if source.read(4) != b"GGUF":
+                        raise ValueError(tr("선택한 파일이 GGUF 형식이 아닙니다."))
+                    source.seek(0)
+                    app.meter(tr("GGUF 가져오기"), 0, total, reset=True)
+                    while chunk := source.read(1024 * 1024):
+                        app.check_cancel()
+                        output.write(chunk)
+                        app.meter(tr("GGUF 가져오기"), source.tell(), total)
+                app.check_cancel()
+                tmp.replace(dest)
+            finally:
+                tmp.unlink(missing_ok=True)
+        self.task(copy,lambda _:self.reload(),label=tr("GGUF 모델 가져오는 중"),cancellable=True)
+    def render(self):
+        if not hasattr(self,"list"):return
+        self.list.delete(0,"end");self.visible=[]
+        for i,r in enumerate(self.rows):
+            if self.search.get().lower() in (r["question"]+r["answer"]).lower():
+                self.visible.append(i);self.list.insert("end",r["question"]+" | "+r["answer"][:35])
+    def select(self,event=None):
+        s=self.list.curselection()
+        if s:
+            self.edit=self.visible[s[0]];r=self.rows[self.edit]
+            self.q.delete(0,"end");self.q.insert(0,r["question"])
+            self.a.delete("1.0","end");self.a.insert("1.0",r["answer"])
+    def reset(self):
+        self.edit=-1;self.q.delete(0,"end");self.a.delete("1.0","end")
+    def persist(self, rows=None, *, undoable=True):
+        before = list(self.rows)
+        rows = self.rows if rows is None else rows
+        path = ROOT / "data" / "train.jsonl"
+        path.parent.mkdir(exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+                temporary = Path(file.name)
+                for row in rows:
+                    file.write(json.dumps(row, ensure_ascii=False) + "\n")
+            temporary.replace(path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        if undoable and before != rows:
+            self.data_undo.append(before)
+            self.data_undo = self.data_undo[-20:]
+        self.rows = rows
+        self.render()
+
+    def undo_data(self, event=None):
+        if self.page != "data" or not self.data_undo:
+            return
+        self.persist(self.data_undo[-1], undoable=False)
+        self.data_undo.pop()
+        self.reset()
+        self.last_status = f"{tr("데이터 변경을 되돌렸습니다.")}"
+        self.refresh_status()
+        return "break"
+    def enteradd(self,e):
+        if e.state&1:return
+        self.add();return "break"
+    def add(self):
+        q=self.q.get().strip();a=self.a.get("1.0","end").strip()
+        if not q or not a:return
+        r={"question":q,"answer":a}
+        rows = list(self.rows)
+        if self.edit<0:rows.append(r)
+        else:rows[self.edit]=r
+        self.persist(rows);self.reset()
+    def remove(self):
+        ids=[self.visible[i] for i in self.list.curselection()]
+        if ids and messagebox.askyesno(tr("삭제"),tr("선택 항목을 삭제할까요?")):
+            self.persist([row for i, row in enumerate(self.rows) if i not in ids]);self.reset()
+    def export(self,mode):
+        ids=[self.visible[i] for i in self.list.curselection()]
+        data=self.rows if mode=="all" else [self.rows[i] for i in ids]
+        f=filedialog.asksaveasfilename(initialfile="MSS-AI-Studio-"+mode+".json",defaultextension=".json")
+        if f:Path(f).write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+    def importdata(self):
+        f=filedialog.askopenfilename(title=tr("질문·답변 학습 파일 선택"),filetypes=[(tr("학습 데이터"),"*.json *.jsonl *.csv"),("JSON","*.json"),("JSON Lines","*.jsonl"),("CSV","*.csv")])
+        if not f:return False
+        try:
+            from training_data import read_training_file
+            items=read_training_file(f)
+            self.persist(self.rows + items)
+            self.last_status = f"{tr('학습 데이터 ')}{len(items)}{tr('개 가져옴 · 전체 ')}{len(self.rows)}{tr('개')}"
+            self.refresh_status()
+            self.show_page("data")
+            return True
+        except Exception as e:
+            messagebox.showerror(tr("가져오기"),str(e));return False
+    def savepair(self):
+        self.save_chat_pairs(self.chat_pairs(self.history[-2:]))
+
+    def save_current_chat_as_data(self):
+        try:
+            count = self.save_chat_pairs(self.chat_pairs(self.history))
+        except OSError as error:
+            messagebox.showerror(tr("데이터 저장 오류"), str(error), parent=self.root)
+            return
+        messagebox.showinfo(tr("데이터 저장"), f"{tr('새 질문·답변 ')}{count}{tr('개를 저장했습니다.')}", parent=self.root)
+
+    @staticmethod
+    def chat_pairs(messages):
+        return [
+            {"question": question["content"], "answer": answer["content"]}
+            for question, answer in zip(messages, messages[1:])
+            if question["role"] == "user" and answer["role"] == "assistant"
+            and question["content"].strip() and answer["content"].strip()
+        ]
+
+    def save_chat_pairs(self, pairs):
+        keys = {(row["question"], row["answer"]) for row in self.rows}
+        new_rows = []
+        for row in pairs:
+            key = (row["question"], row["answer"])
+            if key not in keys:
+                keys.add(key)
+                new_rows.append(row)
+        if new_rows:
+            self.persist(self.rows + new_rows)
+            self.last_status = f"{tr('대화에서 질문·답변 ')}{len(new_rows)}{tr('개를 데이터에 저장했습니다.')}"
+            self.refresh_status()
+        return len(new_rows)
+
+    def choose_chat_training(self):
+        pairs = self.chat_pairs(self.history)
+        if not pairs:
+            messagebox.showinfo(tr("대화 선택 학습"), tr("이 프로필에 학습할 질문·답변 대화가 없습니다."), parent=self.root)
+            return
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title(tr("대화 선택 학습"))
+        dialog.geometry("760x480")
+        dialog.minsize(540, 380)
+        dialog.transient(self.root)
+        panel = ttk.Frame(dialog, padding=16)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(panel, text=tr("학습할 대화를 클릭하세요. 여러 대화를 선택할 수 있습니다.")).pack(anchor="w")
+        chat_list = tk.Listbox(panel, selectmode="multiple", exportselection=False, height=7, font=self.input_font)
+        chat_list.pack(fill="x", pady=8)
+        for index, pair in enumerate(pairs, 1):
+            summary = " ".join(pair["question"].split())
+            answer = " ".join(pair["answer"].split())
+            chat_list.insert("end", f"{index}{tr('. 질문 ')}{summary[:35]}{tr('  |  답변 ')}{answer[:60]}")
+
+        preview = tk.Text(panel, height=6, wrap="word", state="disabled", font=self.input_font)
+        preview.pack(fill="both", expand=True)
+        controls = ttk.Frame(panel)
+        controls.pack(fill="x", pady=(10, 0))
+
+        def start_selected():
+            selection = [pairs[i] for i in chat_list.curselection()]
+            if self.train(selection, parent=dialog):
+                dialog.destroy()
+
+        start_button = ttk.Button(controls, text=tr("선택한 대화 학습"), state="disabled", command=start_selected)
+        start_button.pack(side="right")
+        ttk.Button(controls, text=tr("닫기"), command=dialog.destroy).pack(side="right", padx=6)
+
+        def update_preview(event):
+            indices = chat_list.curselection()
+            start_button.configure(state="normal" if indices else "disabled", text=f"{tr('선택한 대화 ')}{len(indices)}{tr('개 학습')}" if indices else tr("선택한 대화 학습"))
+            preview.configure(state="normal")
+            preview.delete("1.0", "end")
+            if indices:
+                active = chat_list.index("active")
+                pair = pairs[active if active in indices else indices[-1]]
+                preview.insert("end", f"{tr('질문\n')}{pair['question']}{tr('\n\n답변\n')}{pair['answer']}")
+            preview.configure(state="disabled")
+
+        chat_list.bind("<<ListboxSelect>>", update_preview)
+        dialog.bind("<Escape>", lambda event: dialog.destroy())
+        dialog.grab_set()
+        chat_list.focus_set()
+
+    def train_data_selection(self):
+        self.train([self.rows[self.visible[i]] for i in self.list.curselection()])
+
+    def active_catalog_model(self, parent):
+        family = app.model_family(self.model.get())
+        if family is None:
+            messagebox.showinfo(tr("모델 선택"), tr("모델 탭에서 모델을 다운로드한 뒤 모델 사용을 누르세요."), parent=parent)
+            if parent is not self.root:
+                parent.destroy()
+            self.show_page("models")
+        return family
+
+    def choose_training_model(self, parent, row_count, *, running_chat, needs_environment, fixed_model=None):
+        from tkinter.simpledialog import Dialog
+
+        installed = {app.model_family(filename) for filename in core.models()}
+        missing = {family: bool(app.missing_training_model_files(model=family)) for family in app.MODELS}
+        preferred = app.model_family(self.model.get()) or self.family.get()
+        ordered = [fixed_model] if fixed_model else sorted(app.MODELS, key=lambda family: (missing[family], family != preferred, family not in installed))
+        engines = {"standard": tr("일반 4비트 QLoRA"), "unsloth": tr("Unsloth 4비트 가속")}
+        prior_engine = self.training_engine
+        unsloth_installed = ((ROOT / app.TRAINING_PYTHON).parents[1] / "Lib" / "site-packages" / "unsloth").is_dir()
+
+        class ModelChoice(Dialog):
+            def body(self, master):
+                ttk.Label(master, text=f"{tr('질문·답변 ')}{row_count}{tr('개를 학습할 모델을 선택하세요.')}").pack(anchor="w", pady=(0, 8))
+                self.picker = ttk.Combobox(master, state="readonly", width=59, values=[
+                    f"{family} · {f"{tr('파일 받기 필요')}" if missing[family] else f"{tr('모델 파일 준비됨')}"}" for family in ordered
+                ])
+                self.picker.pack(fill="x")
+                self.picker.current(0)
+                self.engine_picker = ttk.Combobox(master, state="readonly", values=list(engines.values()))
+                self.engine_picker.set(engines[prior_engine])
+                self.engine_picker.pack(fill="x", pady=(9, 0))
+                self.engine_picker.bind("<<ComboboxSelected>>", self.describe)
+                self.detail = ttk.Label(master, wraplength=500)
+                self.detail.pack(anchor="w", pady=(10, 2))
+                self.picker.bind("<<ComboboxSelected>>", self.describe)
+                self.describe()
+                return self.picker
+
+            def describe(self, event=None):
+                family = ordered[self.picker.current()]
+                lines = []
+                if family in catalog.PICKS:
+                    band, role, _, gb, _, _ = catalog.PICKS[family]
+                    lines.append(f"{tr(role)}{tr(' · 학습 가중치 약 ')}{gb:.2f}{tr(' GB · 추가 VRAM 필요')}")
+                if missing[family]:
+                    lines.append(tr("이 모델에 빠진 파일을 받은 뒤 학습을 시작합니다."))
+                else:
+                    lines.append(tr("이미 설치된 모델 파일로 학습을 시작합니다."))
+                if needs_environment:
+                    lines.append(tr("4비트 학습 환경을 먼저 설치합니다."))
+                if self.engine_picker.get() == engines["unsloth"] and not unsloth_installed:
+                    lines.append(tr("Unsloth 가속 패키지를 한 번 설치합니다."))
+                if running_chat:
+                    lines.append(tr("학습 직전에 실행 중인 채팅 모델을 종료합니다."))
+                self.detail.configure(text="\n".join(lines))
+
+            def buttonbox(self):
+                row = ttk.Frame(self, padding=(8, 4, 8, 8))
+                row.pack(fill="x")
+                ttk.Button(row, text=tr("학습 시작"), command=self.ok).pack(side="right")
+                ttk.Button(row, text=tr("취소"), command=self.cancel).pack(side="right", padx=6)
+                self.bind("<Return>", self.ok)
+                self.bind("<Escape>", self.cancel)
+
+            def apply(self):
+                engine = next(key for key, label in engines.items() if label == self.engine_picker.get())
+                self.result = ordered[self.picker.current()], engine
+
+        return ModelChoice(parent, title=tr("추가 학습 모델 선택")).result
+
+    def train(self, selection=None, *, parent=None, fixed_model=None):
+        parent = parent or self.root
+        if self.busy or self.chat_busy or self.exit_pending:
+            messagebox.showinfo(tr("작업 중"), tr("현재 작업이 끝난 뒤 다시 시도하세요."), parent=parent)
+            return False
+        rows = list(self.rows if selection is None else selection)
+        if not rows:
+            message = f"{tr("저장된 학습 데이터가 없습니다.")}" if selection is None else f"{tr("학습할 항목을 선택하세요.")}"
+            messagebox.showinfo(tr("학습"), message, parent=parent)
+            return False
+        needs_environment = not (ROOT / app.TRAINING_PYTHON).is_file()
+        running_model = self.proc
+        selection = self.choose_training_model(parent, len(rows),
+                                           running_chat=bool(running_model and running_model.poll() is None),
+                                           needs_environment=needs_environment, fixed_model=fixed_model)
+        if not selection:
+            return False
+        model, engine = selection
+        self.engine_selected = True
+        self.training_engine = engine
+        self.remember_chat_model()
+
+        def release_gpu():
+            if running_model and running_model.poll() is None:
+                running_model.terminate()
+                running_model.wait(timeout=15)
+
+        def train_model():
+            accelerated = engine == "unsloth"
+            vision = accelerated or model.lower().startswith(("gemma-3-", "gemma-4-", "ministral-3-"))
+            packages = (ROOT / app.TRAINING_PYTHON).parents[1] / "Lib" / "site-packages"
+            if needs_environment or any(not (packages / name).is_dir() for name in ("peft", "bitsandbytes", "transformers", "accelerate")) or (vision and not (packages / "torchvision").is_dir()) or (accelerated and not (packages / "unsloth").is_dir()):
+                app.trainenv(vision=vision, accelerated=accelerated)
+            app.check_cancel()
+            if app.missing_training_model_files(model=model):
+                jobs_label = f"{model}{tr('의 필요한 파일 준비 중')}"
+                app.jobs.update(status=jobs_label, detail="", percent=None)
+                app.download_training_model(model)
+            app.check_cancel()
+            return app.train(rows, before_training=release_gpu, model=model, engine=engine)
+
+        def trained_model(_):
+            self.reload()
+            if self.page == "training_info": self.load_training_info()
+            filename = self.catalog_file(model)
+            if filename and not self.exit_pending:
+                self.model.set(filename)
+                self.remember_chat_model()
+
+        return self.task(train_model, trained_model, label=f"{model}{tr(' 추가 학습 준비 중')}",
+                         blocks_chat=True, cancellable=True)
+
+    def exportmodel(self):
+        from tkinter.simpledialog import askstring
+        model = self.active_catalog_model(self.root)
+        if not model:
+            return
+        adapter = app.training_adapter(model)
+        if not (adapter / "adapter_config.json").is_file():
+            messagebox.showinfo(tr("내보내기"), f"{model}{tr('의 추가 학습을 먼저 완료하세요.')}", parent=self.root)
+            return
+        if app.missing_training_model_files(model=model):
+            messagebox.showinfo(tr("내보내기"), tr("모델 탭에서 현재 모델의 다운로드를 완료하세요."), parent=self.root)
+            self.select_catalog(model)
+            return
+        if not (ROOT / app.TRAINING_PYTHON).is_file():
+            messagebox.showinfo(tr("내보내기"), tr("설치에서 4비트 학습 환경을 준비하세요."), parent=self.root)
+            self.show_page("downloads")
+            return
+        quant=askstring(tr("GGUF 크기"),tr("q4_k_m (추천), q8_0, f16 중 선택"),initialvalue="q4_k_m")
+        if quant is None:return
+        quant=quant.strip().lower()
+        if quant not in ("q4_k_m","q8_0","f16"):
+            messagebox.showerror(tr("크기"),tr("지원하는 크기를 선택하세요."));return
+        folder=filedialog.askdirectory(title=tr("GGUF 저장 위치 선택"))
+        if not folder:return
+        dest=Path(folder)/(f"MSS-AI-Studio-{model}-{quant}-"+uuid.uuid4().hex[:8])
+        if not messagebox.askyesno(tr("내보내기"),tr("모델 변환에 인터넷과 추가 디스크 공간이 필요할 수 있습니다. 진행할까요?")):return
+        def convert():
+            app.worker.release()
+            log = ROOT / "gguf-export.log"
+            log.write_text("", encoding="utf-8")
+            with tempfile.TemporaryDirectory(dir=dest.parent, prefix="mss-export-") as directory:
+                stage = Path(directory) / "model"
+                app.run_logged([str(ROOT / app.TRAINING_PYTHON), str(ROOT / "export_gguf.py"), str(stage), quant,
+                                "--adapter", str(adapter), "--base", str(app.training_base(model))], log, cancellable=True)
+                app.check_cancel()
+                stage.replace(dest)
+            return dest
+        self.task(convert,lambda path: None if self.exit_pending else messagebox.showinfo(tr("내보내기 완료"),tr("저장 위치\n")+str(path)),
+                  label=tr("GGUF 모델 변환 중"), blocks_chat=True, cancellable=True)
+    def exportprofile(self):
+        f=filedialog.asksaveasfilename(initialfile="MSS-AI-Studio-profile.json",defaultextension=".json")
+        if f:
+            self.savehistory()
+            Path(f).write_text(json.dumps(self.profile,ensure_ascii=False,indent=2),encoding="utf-8")
+    def importprofile(self):
+        if not self.can_switch_chat():
+            return
+        f=filedialog.askopenfilename(filetypes=[("JSON","*.json")])
+        if not f:return
+        try:
+            p=json.loads(Path(f).read_text(encoding="utf-8-sig"))
+            def valid_chat(chat):
+                messages = chat.get("messages")
+                return (isinstance(chat.get("draft", ""), str) and isinstance(messages, list)
+                        and all(isinstance(m, dict) and m.get("role") in ("user", "assistant")
+                                and isinstance(m.get("content"), str) for m in messages))
+
+            archive = p.get("chat_archive", [])
+            if (not isinstance(p.get("name"), str) or not valid_chat(p) or not isinstance(archive, list)
+                    or not all(isinstance(chat, dict) and valid_chat(chat) for chat in archive)):
+                raise ValueError(tr("프로필 형식 오류"))
+            self.savehistory()
+            p = {"id": uuid.uuid4().hex, "name": p["name"], "messages": p["messages"],
+                 "draft": p.get("draft", ""), "chat_archive": archive,"title":str(p.get("title",""))[:64],"updated":str(p.get("updated",""))[:11],
+                 "auto_save_data": p.get("auto_save_data") is True,
+                 "personal_settings": p.get("personal_settings", "") if isinstance(p.get("personal_settings", ""), str) else ""}
+            profiles.save_profile(p);self.profile=p;self.reload();self.loadchat()
+        except Exception as e:messagebox.showerror(tr("프로필"),str(e))
+    def logs(self, name="error.log"):
+        labels = {"error.log": f"{tr("에러 로그")}", "training-install.log": f"{tr("설치 로그")}", "training.log": f"{tr("학습 로그")}",
+                  "model-server.log": tr("모델 실행 로그"), "gguf-export.log": tr("GGUF 내보내기 로그")}
+        window = tk.Toplevel(self.root)
+        window.title(tr("MSS AI Studio · 로그 보기"))
+        window.geometry("850x520")
+        panel = ttk.Frame(window, padding=14)
+        panel.pack(fill="both", expand=True)
+        toolbar = ttk.Frame(panel)
+        toolbar.pack(fill="x", pady=(0, 8))
+        picker = ttk.Combobox(toolbar, values=list(labels.values()), state="readonly")
+        picker.current(list(labels).index(name))
+        picker.pack(side="left")
+        scroll = ttk.Scrollbar(panel)
+        scroll.pack(side="right", fill="y")
+        view = tk.Text(panel, wrap="word", yscrollcommand=scroll.set, exportselection=False)
+        view.pack(fill="both", expand=True)
+        scroll.configure(command=view.yview)
+        copied = ttk.Label(toolbar)
+        copied.pack(side="right", padx=6)
+
+        def reload_log(event=None):
+            path = ROOT / list(labels)[picker.current()]
+            try:
+                content = app.log_tail(path, 250_000) or f"{tr("저장된 로그가 없습니다.")}"
+                if path.is_file() and path.stat().st_size > 250_000:
+                    content = tr("최근 로그 250 KB를 표시합니다.\n\n") + content
+            except OSError as error:
+                content = str(error)
+            view.configure(state="normal")
+            view.delete("1.0", "end")
+            view.insert("1.0", content)
+            view.configure(state="disabled")
+            view.see("end")
+            copied.configure(text="")
+
+        def copy_log():
+            window.clipboard_clear()
+            window.clipboard_append(view.get("1.0", "end-1c"))
+            copied.configure(text=tr("복사됨"))
+
+        picker.bind("<<ComboboxSelected>>", reload_log)
+        ttk.Button(toolbar, text=tr("새로고침"), command=reload_log).pack(side="left", padx=6)
+        ttk.Button(toolbar, text=tr("전체 복사"), command=copy_log).pack(side="left")
+        reload_log()
+
+    def close(self):
+        if self.cancel_pending:
+            return
+        if self.exit_pending:
+            self.exit_pending = False
+            self.exit_button.configure(text=tr("저장 후 종료"))
+            self.refresh_status()
+            return
+        try:
+            self.savehistory()
+        except OSError as error:
+            messagebox.showerror(tr("저장 오류"), str(error), parent=self.root)
+            return
+        if self.busy or self.chat_busy:
+            if self.busy and self.can_cancel_task:
+                choice = messagebox.askyesnocancel(
+                    f"{tr("저장 후 종료")}",
+                    f"{tr("채팅과 작성 중인 글을 저장했습니다. 진행 중인 작업을 취소할까요?\n\n")}"
+                    f"{tr("예: 작업을 중단한 뒤 종료\n아니요: 작업이 끝나면 종료\n취소: 앱 계속 사용")}",
+                    parent=self.root,
+                )
+                if choice is None:
+                    return
+                if choice and self.busy and self.can_cancel_task:
+                    self.cancel_pending = True
+                    app.cancel_download.set()
+            if not (self.busy or self.chat_busy):
+                self.finish_close()
+                return
+            self.exit_pending = True
+            self.exit_button.configure(text=tr("작업 정리 중") if self.cancel_pending else tr("종료 예약 취소"),
+                                       state="disabled" if self.cancel_pending else "normal")
+            self.refresh_status()
+            return
+        self.finish_close()
+
+    def finish_close(self):
+        try:
+            self.savehistory()
+        except OSError as error:
+            self.exit_pending = self.cancel_pending = False
+            self.exit_button.configure(text=tr("저장 후 종료"), state="normal")
+            messagebox.showerror(tr("저장 오류"), str(error), parent=self.root)
+            return
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+        app.worker.release()
+        if self.poll_timer is not None:
+            self.root.after_cancel(self.poll_timer)
+        self.root.after_cancel(self.update_timer)
+        self.root.after_cancel(self.startup_timer)
+        self.root.destroy()
+
+
+def main():
+    root = tk.Tk()
+    if sys.platform != "win32":
+        Studio(root)
+        root.mainloop()
+        return
+    import msvcrt
+    with (ROOT / ".desktop.lock").open("a+b") as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            root.withdraw()
+            messagebox.showinfo("MSS AI Studio", tr("이미 실행 중입니다. 열린 MSS AI Studio 창에서 작업 상태를 확인하세요."), parent=root)
+            root.destroy()
+            return
+        Studio(root)
+        root.mainloop()
+
+
+if __name__=="__main__":
+    main()

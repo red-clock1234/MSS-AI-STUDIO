@@ -1,0 +1,322 @@
+from language import tr, preferences
+"""Native Tk components shared by the Studio pages."""
+import tkinter as tk
+from tkinter import ttk, font
+from pathlib import Path
+import webbrowser
+import app, catalog
+from chat_transcript import ChatTranscript
+from windows_ime import match_composition_font
+
+WHITE, SIDE, INK, MUTED = '#ffffff', '#f6f8f8', '#172928', '#607271'
+MINT, ACTIVE, BORDER = '#087b65', '#def3ec', '#dce5e2'
+FACE = '맑은 고딕'
+SYMBOL = 'Segoe MDL2 Assets'
+
+
+def theme(style):
+    style.configure('.', background=WHITE, foreground=INK, font=(FACE,10))
+    style.configure('TButton', padding=(10,6), borderwidth=0, background='#f0f4f3',
+                    focuscolor='#a2c7be', relief='flat', anchor='center')
+    style.map('TButton',background=[('pressed','#d7e6e2'),('active','#e3ece9')])
+    style.configure('Accent.TButton',background=MINT,foreground=WHITE)
+    style.map('Accent.TButton',background=[('pressed','#055c4c'),('active','#096d5c')])
+    style.configure('Quiet.TButton', padding=(7,5), background=WHITE, foreground=MUTED)
+    style.configure('TEntry',padding=8,bordercolor=BORDER,lightcolor=WHITE,darkcolor=WHITE)
+    style.configure('TCombobox', padding=(8,6),bordercolor=BORDER,arrowcolor=MUTED,arrowsize=13)
+    style.map('TCombobox',fieldbackground=[('readonly',WHITE)], foreground=[('readonly',INK)],
+              selectbackground=[('readonly',WHITE)],selectforeground=[('readonly',INK)])
+    style.configure('Vertical.TScrollbar', width=9, background='#dce5e2', troughcolor=WHITE,
+                    bordercolor=WHITE, lightcolor=WHITE, darkcolor=WHITE, arrowsize=10, arrowcolor=MUTED)
+    style.configure('Treeview',rowheight=36,background=WHITE,fieldbackground=WHITE,borderwidth=0)
+    style.map('Treeview', background=[('selected',ACTIVE)],foreground=[('selected','#075746')])
+    style.configure('Treeview.Heading',background=SIDE,borderwidth=0,padding=5,foreground=MUTED,font=(FACE,9,'bold'))
+    style.configure('Filter.Toolbutton',borderwidth=0,relief='flat',padding=(10,6),background=WHITE,foreground=MUTED)
+    style.map('Filter.Toolbutton',background=[('selected',ACTIVE),('active',SIDE)],foreground=[('selected',MINT)])
+
+
+def rounded(canvas,x,y,w,h,r,fill,outline=''):
+    canvas.create_polygon(x+r,y,w-r,y,w,y,w,y+r,w,h-r,w,h,w-r,h,x+r,h,x,h,x,h-r,x,y+r,x,y,
+                          smooth=True,splinesteps=30,fill=fill,outline=outline)
+
+
+class Nav(tk.Canvas):
+    def __init__(self,parent,icon,label,command,primary=False):
+        super().__init__(parent,bg=SIDE,bd=0,highlightthickness=0,width=180,height=40,
+                         cursor='hand2',takefocus=True)
+        self.icon,self.text,self.primary=icon,label,primary
+        self.active=self.hover=False
+        self.bind('<Configure>',self.draw)
+        for event in ('<Enter>','<Leave>','<FocusIn>','<FocusOut>'):
+            self.bind(event,lambda e, flag=event in ('<Enter>','<FocusIn>'): self.highlight(flag))
+        for event in ('<Button-1>','<Return>','<space>'):
+            self.bind(event,lambda e:command())
+        self.pack(fill='x',padx=13,pady=1)
+
+    def highlight(self,flag):
+        self.hover=flag
+        self.draw()
+
+    def draw(self,event=None):
+        self.delete('all')
+        color=WHITE if self.primary else MINT if self.active else INK
+        bg=('#056351' if self.hover else MINT) if self.primary else ACTIVE if self.active else '#e9eeed' if self.hover else SIDE
+        rounded(self,0,0,self.winfo_width(),40,12,bg)
+        self.create_text(23,20,text=self.icon,font=(SYMBOL,12),fill=color)
+        self.create_text(45,20,anchor='w',text=self.text,font=(FACE,10,'bold' if self.active or self.primary else 'normal'),fill=color)
+
+
+def sidebar(s,root):
+    panel=tk.Frame(root,bg=SIDE,width=222)
+    panel.grid(row=0,column=0,sticky='nsew')
+    panel.pack_propagate(False)
+    s.logo=tk.PhotoImage(file=Path(__file__).with_name('logo.png')).subsample(4)
+    s.logo_icon=tk.PhotoImage(file=Path(__file__).with_name('logo-icon.png'))
+    root.iconphoto(True,s.logo_icon)
+    top=tk.Frame(panel,bg=SIDE)
+    top.pack(fill='x',padx=23,pady=(20,15))
+    tk.Label(top,image=s.logo,bg=SIDE,bd=0).pack(side='left')
+    tk.Label(top,text='v24',font=('Segoe UI',9),fg=MUTED,bg=SIDE).pack(side='right')
+    Nav(panel,'\ue710',tr('새 채팅'),lambda:(s.show_page('chat'),s.new_chat()),True)
+    s.navbuttons={}
+    for key,icon,label in [('chat','\ue8bd',f"{tr('채팅')}"),('models','\ue80a',f"{tr('모델')}"),('data','\ue8a5',f"{tr('데이터')}"),('training_info','\ue9d2',f"{tr('학습 정보')}")]:
+        s.navbuttons[key]=Nav(panel,icon,label,lambda key=key:s.show_page(key))
+    import personal
+    bottom=tk.Frame(panel,bg=SIDE)
+    bottom.pack(side='bottom',fill='x',pady=(8,14))
+    tk.Frame(bottom,bg=BORDER,height=1).pack(fill='x',padx=20,pady=7)
+    Nav(bottom,'\ue774','언어 / Language',lambda:personal.language_dialog(s))
+    Nav(bottom,'\ue897',tr('도움말'),s.command_help)
+    s.navbuttons['downloads']=Nav(bottom,'\ue896',tr('설치'),lambda:s.show_page('downloads'))
+    tk.Label(panel,text=tr('최근 채팅  ·  Ctrl+F'),bg=SIDE,fg=MUTED,font=(FACE,9,'bold')).pack(anchor='w',padx=23,pady=(8,3))
+    search=ttk.Entry(panel,textvariable=s.find_chat,width=16)
+    search.pack(fill='x',padx=19,pady=(0,4))
+    s.find_chat.trace_add("write",lambda *_:s.refresh_chat_picker())
+    s.root.bind("<Control-f>",lambda e:search.focus_set())
+    s.recent=tk.Listbox(panel,bg=SIDE,fg='#354847',selectbackground='#e5ecea',selectforeground=INK,
+                        font=(FACE,10),relief='flat',bd=0,highlightthickness=0,activestyle='none',
+                        exportselection=False,cursor='hand2',height=3)
+    s.recent.pack(fill='both',expand=True,padx=22,pady=4)
+    def open_recent(event):
+        sel=s.recent.curselection()
+        if sel:
+            s.show_page("chat")
+            index=s.recent_indices[sel[0]]
+            if index:s.change_chat(-index)
+            s.recent.selection_clear(0,'end')
+    s.recent.bind('<<ListboxSelect>>',open_recent)
+
+
+def chat_area(s,shell,header,bar,Switch):
+    s.shell=shell
+    s.chat_actions=actions=ttk.Frame(header)
+    actions.pack(side='right',padx=8)
+    s.chat_picker=ttk.Combobox(actions,state='readonly',width=24)
+    s.chat_picker.pack(side='left',padx=6)
+    s.chat_picker.bind('<<ComboboxSelected>>',s.open_chat)
+    ttk.Button(actions,text=tr('대화 설정'),style='Quiet.TButton',command=s.toggle_options).pack(side='left')
+    import personal
+    s.options=opts=ttk.Frame(s.chat,padding=(8,4,8,12))
+    s.auto_save_label=tk.StringVar()
+    s.follow_label=tk.StringVar()
+    s.follow_output=tk.BooleanVar(value=True)
+    s.auto_switch=Switch(opts,s.toggle_auto_save_data)
+    s.follow_switch=Switch(opts,s.toggle_output_follow)
+    for i,(switch,text) in enumerate(((s.auto_switch,s.auto_save_label),(s.follow_switch,s.follow_label))):
+        switch.grid(row=i,column=0,pady=3)
+        ttk.Label(opts,textvariable=text).grid(row=i,column=1,sticky='w',padx=8)
+    opts.columnconfigure(2,weight=1)
+    ttk.Button(opts,text=tr("이름 변경"),command=lambda:personal.rename(s)).grid(row=0,column=2,padx=4,sticky="e")
+    ttk.Button(opts,text=tr('대화 선택 학습'),command=s.choose_chat_training).grid(row=0,column=3,sticky='ew')
+    ttk.Button(opts,text=tr('채팅방 삭제'),style='Quiet.TButton',command=s.delete_chat).grid(row=1,column=3,sticky='ew')
+    s.messages=ChatTranscript(s.chat)
+    s.messages.pack(fill='both',expand=True)
+    s.hero=hero=tk.Frame(s.messages.canvas,bg=WHITE)
+    tk.Label(hero,text=tr('무엇을 도와드릴까요?'),bg=WHITE,fg=INK,font=(FACE,21,'bold')).pack(pady=(0,12))
+    s.welcome=tk.StringVar()
+    tk.Label(hero,textvariable=s.welcome,bg=WHITE,fg=MUTED,font=(FACE,10)).pack()
+    s.arrows=ttk.Frame(s.chat)
+    for sym,fn in [('↑',s.messages.jump_top),('↓',s.messages.jump_bottom)]:
+        ttk.Button(s.arrows,text=sym,width=3,command=fn).pack(side='left',padx=2)
+    footer=ttk.Frame(shell,padding=(25,6,25,10))
+    footer.grid(row=4,column=0,sticky='ew')
+    s.status=tk.StringVar(value=tr('준비 완료'))
+    ttk.Label(bar,textvariable=s.status,wraplength=460).pack(anchor='w',pady=(8,0))
+    status=ttk.Label(footer,textvariable=s.status,foreground=MUTED,font=(FACE,9))
+    footer.bind('<Configure>',lambda e:status.configure(wraplength=max(140,e.width-292)))
+    s.exit_button=ttk.Button(footer,text=tr('저장 후 종료'),command=s.close,style='Quiet.TButton')
+    s.exit_button.pack(side='right',padx=(8,0))
+    s.cancel_button=ttk.Button(footer,text=tr('작업 취소'),command=s.cancel_task)
+    status.bind("<Button-1>",lambda e:s.show_reference())
+    status.pack(side='left',fill='x',expand=True)
+    s.composer=card=tk.Canvas(shell,highlightthickness=0,height=124,bg=WHITE)
+    card.grid(row=2,column=0,sticky='ew',padx=36,pady=(8,3))
+    inner=tk.Frame(card,bg=WHITE)
+    inner.place(x=19,y=12,relwidth=1,width=-38,height=98)
+    def paint(event=None):
+        card.delete('all')
+        w=card.winfo_width()
+        rounded(card,2,4,w-2,123,24,'#eff3f2')
+        rounded(card,1,1,w-1,120,24,WHITE,'#9dcbbf' if s.root.focus_get()==s.prompt else BORDER)
+    card.bind('<Configure>',paint)
+    s.input_font=font.Font(root=s.root,family=FACE,size=12)
+    s.draft_text=tk.StringVar()
+    s.prompt=tk.Entry(inner,textvariable=s.draft_text,font=s.input_font,bg=WHITE,fg=INK,bd=0,
+                      insertbackground=MINT,highlightthickness=0,selectbackground=ACTIVE,selectforeground=INK)
+    s.prompt.pack(fill='x',padx=7,ipady=8)
+    hint=tk.Label(inner,bg=WHITE,fg='#879794',text=tr('메시지를 입력하세요'),font=s.input_font,cursor='xterm')
+    hint.bind('<Button-1>',lambda e:s.prompt.focus_set())
+    def placeholder(*_):
+        if s.draft_text.get():hint.place_forget()
+        else:hint.place(x=11,y=6)
+    s.draft_text.trace_add('write',placeholder)
+    placeholder()
+    s.prompt.bind('<FocusIn>',paint)
+    s.prompt.bind('<FocusOut>',paint)
+    match_composition_font(s.prompt,s.input_font)
+    s.prompt.bind('<Return>',lambda e:s.send())
+    line=ttk.Frame(inner)
+    line.pack(fill='x',side='bottom',pady=2)
+    s.plus=ttk.Button(line,text=tr('＋ 도구'),command=s.open_commands)
+    s.plus.pack(side='left')
+    s.reasoning_mode=tk.BooleanVar(value=False)
+    s.think_switch=Switch(line,s.toggle_thinking)
+    s.think_switch.pack(side='left',padx=(15,4))
+    s.think_label=tk.StringVar()
+    ttk.Label(line,textvariable=s.think_label,foreground=MUTED).pack(side='left')
+    s.send_button=tk.Canvas(line,width=40,height=40,highlightthickness=0,bg=WHITE,takefocus=True,cursor='hand2')
+    s.send_button.pack(side='right',padx=(10,0))
+    circle=s.send_button.create_oval(1,1,39,39,fill=MINT,outline='')
+    s.send_button.create_line(20,29,20,11,fill=WHITE,width=2)
+    s.send_button.create_line(12,19,20,11,28,19,fill=WHITE,width=2)
+    for event in ('<Button-1>','<space>','<Return>'):s.send_button.bind(event,lambda e:s.send())
+    for event in ('<Enter>','<Leave>','<FocusIn>','<FocusOut>'):
+        s.send_button.bind(event,lambda e,c='#055543' if event in ('<Enter>','<FocusIn>') else MINT:s.send_button.itemconfigure(circle,fill=c))
+    s.run_button=ttk.Button(line,text=tr('실행'),style='Quiet.TButton',width=6,command=s.run_or_choose)
+    s.run_button.pack(side='right',padx=(5,0))
+    s.model=ttk.Combobox(line,state='readonly',width=25)
+    s.model.pack(side='right',padx=(12,0))
+    s.model.bind('<<ComboboxSelected>>',s.remember_chat_model)
+    s.running_model=None
+    s.more_tools=ttk.Button(header,text=tr('＋ 도구'),command=s.open_commands,style='Quiet.TButton')
+
+
+
+def model_area(s):
+    panel=s.models
+    s.category=tk.StringVar(value='전체')
+    s.purpose=tk.StringVar(value='전체')
+    s.filter_count=tk.StringVar()
+    for label,var,items in [(tr('용도'),s.purpose,('전체',*catalog.PURPOSES)),(tr('크기'),s.category,('전체',*catalog.BANDS))]:
+        line=ttk.Frame(panel)
+        line.pack(fill='x',pady=(0,5))
+        ttk.Label(line,text=label,width=9,foreground=MUTED).pack(side='left')
+        for item in items:
+            ttk.Radiobutton(line,text=tr(item),value=item,variable=var,style='Filter.Toolbutton',
+                            command=s.filter_models).pack(side='left',padx=(0,2))
+        if var==s.purpose:
+            ttk.Button(line,text=tr('이전 모델'),style='Quiet.TButton',command=lambda:s.select_catalog(app.LEGACY[0])).pack(side='right')
+    top=ttk.Frame(panel)
+    top.pack(fill='x',pady=(3,7))
+    ttk.Label(top,textvariable=s.filter_count,font=(FACE,10,'bold')).pack(side='left')
+    ttk.Button(top,text=tr('전체 비교표'),style='Quiet.TButton',command=lambda:webbrowser.open((app.ROOT/('models-guide-en.html' if preferences['ui']=='en' else 'models-guide.html')).as_uri())).pack(side='right')
+    s.family=ttk.Combobox(top,state='readonly',values=catalog.GROUPS['전체'],width=34)
+    s.family.current(0)
+    s.family.pack(side='left',padx=(12,0))
+    s.family.bind('<<ComboboxSelected>>',s.change_family)
+    bottom=ttk.Frame(panel)
+    bottom.pack(side='bottom',fill='x',pady=(9,0))
+    ttk.Button(bottom,text=tr('모델 사용'),command=s.use_catalog_model,style='Accent.TButton').pack(side='right')
+    ttk.Button(bottom,text=tr('모델 다운로드'),command=s.download).pack(side='right',padx=7)
+    ttk.Button(bottom,text=tr('GGUF 가져오기'),command=s.importmodel).pack(side='left')
+    ttk.Button(bottom,text=tr('다른 양자화 선택'),command=s.variants).pack(side='left',padx=6)
+    s.model_readiness=tk.StringVar()
+    s.spec=tk.StringVar()
+    ttk.Label(panel,textvariable=s.model_readiness,foreground=MINT).pack(side='bottom',anchor='w')
+    ttk.Label(panel,textvariable=s.spec,foreground=MUTED,wraplength=636).pack(side='bottom',anchor='w',pady=(8,3))
+    s.variantkeys=[]
+    s.choices=tk.Listbox(panel,selectmode='multiple',height=4,exportselection=False,relief='flat',bg=SIDE,
+                         font=(FACE,10),selectbackground=ACTIVE,selectforeground=MINT,highlightthickness=0)
+    s.table_frame=table=ttk.Frame(panel)
+    table.pack(fill='both',expand=True)
+    s.table=t=ttk.Treeview(table,columns=('name','role','gb','train'),show='headings',selectmode='browse',height=5)
+    for key,label,width in [('name',f"{tr('모델')}",295),('role',f"{tr('용도')}",70),('gb','GGUF',95),('train',f"{tr('학습 가중치')}",105)]:
+        align='w' if key=='name' else 'center'
+        t.heading(key,text=label,anchor=align)
+        t.column(key,width=width,minwidth=50,stretch=key=='name',anchor=align)
+    scroll=ttk.Scrollbar(table,command=t.yview)
+    def scroll_table(first,last):
+        scroll.set(first,last)
+        if float(first)<=0 and float(last)>=1:
+            scroll.pack_forget()
+        elif not scroll.winfo_manager():
+            scroll.pack(side='right',fill='y',before=t)
+    t.configure(yscrollcommand=scroll_table)
+    t.pack(fill='both',expand=True)
+    t.bind('<<TreeviewSelect>>',s.from_table)
+    s.filter_models()
+
+
+class Tools:
+    def __init__(self,s):
+        self.s=s
+        self.panel=tk.Frame(s.shell,bg=WHITE,highlightthickness=1,highlightbackground=BORDER,padx=6,pady=6)
+        self.buttons=[]
+        actions=[
+            (tr('파일'), [(tr('학습데이터 가져오기  (JSON, JSONL, CSV)'),s.importdata),
+                       (tr('파일로 학습시키기'),s.train_file)]),
+            (tr('대화와 학습'), [(tr('마지막 대화 저장'),s.savepair),
+                         (tr('현재 채팅 전체를 데이터로 저장'),s.save_current_chat_as_data),
+                         (tr('대화 선택 학습'),s.choose_chat_training),
+                         (tr('저장된 데이터로 학습'),s.train)]),
+            (tr('내보내기'), [(tr('전체 데이터  (JSON)'),lambda:s.export('all')),
+                         (tr('학습한 모델  (GGUF)'),s.exportmodel)])]
+        for title,group in actions:
+            tk.Label(self.panel,text=title,bg=WHITE,fg=MINT,font=(FACE,9,'bold')).pack(anchor='w',padx=8,pady=(5,1))
+            for label,fn in group:
+                b=tk.Button(self.panel,text=label,anchor='w',padx=9,pady=3,bd=0,relief='flat',
+                            font=(FACE,10),fg=INK,bg=WHITE,activebackground=ACTIVE,cursor='hand2',
+                            command=lambda fn=fn:self.invoke(fn))
+                b.pack(fill='x')
+                self.buttons.append(b)
+                for event in ('<Enter>','<FocusIn>'):
+                    b.bind(event,lambda e:e.widget.configure(bg=SIDE))
+                for event in ('<Leave>','<FocusOut>'):
+                    b.bind(event,lambda e:e.widget.configure(bg=WHITE))
+                b.bind('<Return>',lambda e:e.widget.invoke())
+                b.bind('<Down>',lambda e:self.move(e,1))
+                b.bind('<Up>',lambda e:self.move(e,-1))
+        s.root.bind('<ButtonPress-1>',self.outside,add='+')
+        s.root.bind('<Escape>',lambda e:self.hide(),add='+')
+
+    def move(self,event,delta):
+        self.buttons[(self.buttons.index(event.widget)+delta)%len(self.buttons)].focus_set()
+        return 'break'
+
+    def invoke(self,fn):
+        self.hide()
+        fn()
+
+    def outside(self,event):
+        if event.widget not in (self.s.plus,self.s.more_tools) and not str(event.widget).startswith(str(self.panel)):
+            self.hide()
+
+    def hide(self):
+        if self.panel.winfo_manager():
+            self.panel.place_forget()
+            self.anchor.focus_set()
+
+    def toggle(self,anchor):
+        if self.panel.winfo_manager():
+            self.hide()
+            return
+        self.anchor=anchor
+        self.panel.update_idletasks()
+        parent=self.s.shell
+        x=anchor.winfo_rootx()-parent.winfo_rootx()
+        y=anchor.winfo_rooty()-parent.winfo_rooty()
+        w,h=self.panel.winfo_reqwidth(),self.panel.winfo_reqheight()
+        y=y-h-6 if y>h+10 else y+anchor.winfo_height()+6
+        self.panel.place(x=min(x,parent.winfo_width()-w-18),y=max(4,min(y,parent.winfo_height()-h-8)))
+        self.panel.lift()
+        self.buttons[0].focus_set()
