@@ -1,6 +1,6 @@
 # MSS AI Studio
 
-[한국어](#한국어) · [English](#english) · [Windows 설치 파일 / Windows installer](https://github.com/red-clock1234/MSS-AI-STUDIO/releases/tag/v24)
+[한국어](#한국어) · [English](#english) · [Windows 설치 파일 / Windows installer](https://github.com/red-clock1234/MSS-AI-STUDIO/releases/latest)
 
 ## 한국어
 
@@ -19,7 +19,7 @@ MSS AI Studio는 Windows에서 로컬 언어 모델과 대화하고, 내 질문�
 
 ### 설치 및 유의사항
 
-1. [v24 릴리스](https://github.com/red-clock1234/MSS-AI-STUDIO/releases/tag/v24)의 **Assets**에서 `MSS-AI-Studio-Setup-v24.exe`를 다운로드해 실행합니다.
+1. [최신 릴리스](https://github.com/red-clock1234/MSS-AI-STUDIO/releases/latest)의 **Assets**에서 Windows 설치 파일(.exe)을 다운로드해 실행합니다.
 2. 앱에서 채팅용 모델과 실행 환경을 준비합니다. 기존 설치를 업데이트할 때는 앱을 종료한 뒤 설치기에서 기존 설치 폴더를 선택합니다.
 
 - **인터넷과 저장 공간** — 모델과 실행 환경은 별도로 다운로드합니다. 첫 다운로드, 학습 환경 설치, 일부 GGUF 변환에는 인터넷과 여유 디스크 공간이 필요할 수 있습니다.
@@ -46,7 +46,7 @@ MSS AI Studio is a Windows desktop app for chatting with local language models a
 
 ### Installation and things to know
 
-1. Download and run `MSS-AI-Studio-Setup-v24.exe` from **Assets** on the [v24 release page](https://github.com/red-clock1234/MSS-AI-STUDIO/releases/tag/v24).
+1. Download and run the Windows installer (.exe) from **Assets** on the [latest release page](https://github.com/red-clock1234/MSS-AI-STUDIO/releases/latest).
 2. Set up a chat model and runtime in the app. To update an existing installation, close the app and select the existing installation folder in the installer.
 
 - **Internet access and storage** — Models and runtimes are downloaded separately. Initial downloads, training environment setup, and some GGUF conversions may require internet access and free disk space.
