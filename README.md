@@ -1,57 +1,80 @@
-# MSS AI Studio
+English
 
-[한국어](#한국어) · [English](#english) · [Windows 설치 파일 / Windows installer](https://github.com/red-clock1234/MSS-AI-STUDIO/releases/latest)
+MSS AI Studio
 
-## 한국어
+MSS AI Studio is a Windows desktop application for downloading and running AI models on your PC. It brings together chat, side-by-side model comparison, document references, and fine-tuning in one app.
 
-MSS AI Studio는 Windows에서 로컬 언어 모델과 대화하고, 내 질문·답변 데이터로 지원 모델을 미세 조정할 수 있는 데스크톱 앱입니다.
+Models
 
-### 장점
+Browse models by purpose: chat, writing, coding, reasoning, and general use. The catalog includes models such as Qwen3.5-9B and Phi-4 14B. Where available, you can download GGUF files for chat, model weights for fine-tuning, or both.
 
-- **로컬 모델로 채팅** — 모델과 실행 환경을 준비하면 채팅을 PC에서 처리합니다. 모델 카탈로그에서 GGUF 양자화 옵션을 골라 다운로드하거나, 호환되는 GGUF 파일을 가져올 수 있습니다.
-- **대화와 데이터 관리** — 프로필별로 대화를 보관하고, 최근 대화를 검색하거나 이름을 바꿀 수 있습니다. 대화에서 고른 질문·답변을 학습 데이터로 저장하고, JSON·JSONL·CSV를 가져오거나 JSON으로 내보낼 수 있습니다.
-- **한국어·영어 지원** — 설치기와 앱에서 한국어 또는 영어를 선택할 수 있습니다. 앱 화면 언어와 모델 답변 언어는 별도로 설정할 수 있습니다.
+Key features
 
-### 차별점
+Feature
 
-- **저장한 답변을 채팅에서 바로 활용** — 질문이 저장된 학습 데이터와 일치하면 해당 답변을 우선 사용할 수 있습니다. 자주 묻는 질문의 답을 추가하고 채팅에서 바로 확인할 수 있습니다.
-- **데이터 준비부터 미세 조정까지 한 앱에서** — 저장한 질문·답변을 골라 지원 모델을 4비트 QLoRA로 미세 조정할 수 있습니다. 표준 학습과 Unsloth 가속 옵션을 제공하며, 미세 조정한 모델은 별도 변환을 거쳐 GGUF로 내보낼 수 있습니다.
+What you can do
 
-### 설치 및 유의사항
+Chat and model comparison
 
-1. [최신 릴리스](https://github.com/red-clock1234/MSS-AI-STUDIO/releases/latest)의 **Assets**에서 Windows 설치 파일(.exe)을 다운로드해 실행합니다.
-2. 앱에서 채팅용 모델과 실행 환경을 준비합니다. 기존 설치를 업데이트할 때는 앱을 종료한 뒤 설치기에서 기존 설치 폴더를 선택합니다.
+View responses as they stream, compare two models side by side, and organize chats into folders.
 
-- **인터넷과 저장 공간** — 모델과 실행 환경은 별도로 다운로드합니다. 첫 다운로드, 학습 환경 설치, 일부 GGUF 변환에는 인터넷과 여유 디스크 공간이 필요할 수 있습니다.
-- **GPU와 모델 호환성** — v24의 내장 GGUF 실행 환경은 Windows x64용 NVIDIA CUDA 빌드를 사용합니다. 4비트 학습에는 CUDA 호환 NVIDIA GPU와 드라이버가 필요합니다. 필요한 VRAM은 모델 크기와 설정에 따라 달라집니다.
-- **프로필과 개인정보** — 로컬 프로필에는 로그인 기반 접근 제어가 없습니다. 공유 PC에서 설치 폴더에 접근할 수 있는 사람은 저장된 대화를 볼 수 있으므로, 민감한 정보가 포함된 프로필과 학습 데이터는 공유하거나 공개 저장소에 올리지 마세요.
-- **모델 이용 조건과 답변 품질** — 모델을 사용하거나 변환 결과를 배포하기 전에 해당 모델의 라이선스를 확인하세요. 생성 답변은 틀릴 수 있으므로 중요한 내용은 확인 후 사용하세요.
+File attachments and reference data
 
-소스 실행, 테스트, Windows 빌드 방법은 [v24 개발 안내](MSS%20AI%20Studio%20v24/README.txt)를 참고하세요.
+Attach PDF, Word, Excel, CSV, and text files. Add public web pages as references and manage them for a single chat or share them across chats in the same project folder.
 
-## English
+Training data
 
-MSS AI Studio is a Windows desktop app for chatting with local language models and fine-tuning supported models on your own question-and-answer data.
+Review and edit question-and-answer pairs, organize them in a shared dataset or separate datasets by model, and use selected pairs to fine-tune supported models.
 
-### Benefits
+Response settings
 
-- **Chat with local models** — Once the model and runtime are set up, chat inference runs on your PC. Choose a GGUF quantization from the model catalog or import a compatible GGUF file.
-- **Organize chats and training data** — Keep conversations in separate profiles, search recent chats, and rename them. Save selected Q&A pairs from a conversation as training data, import JSON, JSONL, or CSV files, and export data as JSON.
-- **Korean and English support** — Both the installer and the app offer Korean and English. You can set the interface language and the model's reply language independently.
+Save instructions as presets, invoke skills with @, and choose from five reasoning levels for supported models.
 
-### What sets it apart
+External services
 
-- **Use saved answers in chat right away** — When a question matches a saved training example, the app can prioritize the stored answer. Add an answer to a frequently asked question and try it in chat right away.
-- **Prepare data and fine-tune in one app** — Select saved Q&A pairs and fine-tune a supported model with 4-bit QLoRA. Choose the standard training engine or Unsloth acceleration, then convert and export the fine-tuned model to GGUF.
+Sign in through your browser to connect supported MCP servers, then request their tools from chat using natural language.
 
-### Installation and things to know
+Installation
 
-1. Download and run the Windows installer (.exe) from **Assets** on the [latest release page](https://github.com/red-clock1234/MSS-AI-STUDIO/releases/latest).
-2. Set up a chat model and runtime in the app. To update an existing installation, close the app and select the existing installation folder in the installer.
+Use the installer from the latest release when installing or updating MSS AI Studio. Model requirements vary by model size, system RAM, and GPU memory. Web search, web page imports, and external service connections require an internet connection. Get the latest release on GitHub
 
-- **Internet access and storage** — Models and runtimes are downloaded separately. Initial downloads, training environment setup, and some GGUF conversions may require internet access and free disk space.
-- **GPU and model compatibility** — The v24 built-in GGUF runtime uses an NVIDIA CUDA build for Windows x64. 4-bit training requires a CUDA-compatible NVIDIA GPU and driver. VRAM requirements vary by model size and settings.
-- **Profiles and privacy** — Local profiles lack sign-in-based access controls. Anyone with access to the installation folder on a shared PC can read stored chats. Keep profiles and training data containing sensitive information out of shared locations and public repositories.
-- **Model terms and answer quality** — Check each model's license before using it or distributing a converted model. Generated answers can be wrong, so verify important information before relying on it.
 
-See the [v24 developer notes](MSS%20AI%20Studio%20v24/README.txt) for source setup, tests, and Windows build instructions.
+한국어
+
+MSS AI Studio 소개
+
+MSS AI Studio는 Windows PC에서 AI 모델을 내려받아 실행하는 데스크톱 프로그램입니다. 한 앱에서 AI와 대화하고, 두 모델의 답변을 나란히 비교하고, 문서를 참고 자료로 쓰거나 모델을 추가 학습할 수 있습니다.
+
+모델 종류
+
+모델은 대화·글쓰기·코딩·추론·범용으로 나누어 찾아볼 수 있습니다. Qwen3.5-9B, Phi-4 14B 등의 모델이 포함되어 있으며, 모델에 따라 채팅용 GGUF 파일과 학습용 가중치 파일을 각각 또는 함께 받을 수 있습니다.
+
+주요 기능
+
+기능
+
+제공 내용
+
+채팅 및 모델 비교
+
+답변을 실시간으로 확인하고 두 모델의 응답을 나란히 비교할 수 있습니다. 채팅방은 폴더로 정리할 수 있습니다.
+
+파일 첨부 및 참고 데이터
+
+PDF, Word, Excel, CSV, 텍스트 파일을 첨부할 수 있습니다. 공개 웹페이지를 참고 자료로 추가하고, 채팅방별로 관리하거나 같은 프로젝트 폴더의 채팅방에서 공유할 수 있습니다.
+
+학습 데이터 관리
+
+질문과 답변을 검토·수정하고, 통합 데이터나 모델별 데이터로 관리할 수 있습니다. 선택한 문답은 지원 모델의 추가 학습에 사용할 수 있습니다.
+
+답변 설정
+
+답변 지침을 프리셋으로 저장하고 @로 스킬을 불러올 수 있습니다. 지원 모델에서는 추론 단계를 다섯 가지로 조절할 수 있습니다.
+
+외부 서비스 연결
+
+지원하는 MCP 서버에 브라우저로 로그인해 연결하고, 채팅에서 자연어로 해당 서비스의 도구를 요청할 수 있습니다.
+
+설치 안내
+
+처음 설치하거나 업데이트할 때는 최신 릴리스의 설치 파일을 사용하세요. 모델 실행에 필요한 사양은 모델 크기와 PC의 RAM·GPU 메모리에 따라 달라집니다. 웹 검색, 웹페이지 가져오기, 외부 서비스 연결에는 인터넷이 필요합니다. GitHub에서 최신 릴리스 받기
