@@ -1,0 +1,146 @@
+"""Built-in Streamable HTTP endpoints from provider documentation."""
+from collections import namedtuple
+from urllib.parse import quote
+
+Service = namedtuple("Service","name group url auth ko en guide")
+WORK, DEV, REF = "work","dev","reference"
+GOOGLE_WORKSPACE="https://developers.google.com/workspace/guides/configure-mcp-servers"
+POPULAR=("Notion","Gmail","Google Drive","GitHub","Figma","Atlassian Rovo","Linear","Canva MCP","Slack",
+         "Miro","Airtable","Zapier","Vercel","Supabase","GitLab","Stripe","ClickUp","monday.com",
+         "Hugging Face","Microsoft Learn","Todoist","Context7","Neon","Prisma","Netlify","Basecamp",
+         "Wikipedia","Buildkite","OpenStreetMap","DeepWiki","Nuxt","Svelte")
+SERVICES = [
+    Service("Gmail",WORK,"https://gmailmcp.googleapis.com/mcp/v1","google","메일 조회 · Google 최초 등록 필요","Read mail · Google setup required once",GOOGLE_WORKSPACE),
+    Service("Google Drive",WORK,"https://drivemcp.googleapis.com/mcp/v1","google","파일 검색과 생성 · Google 최초 등록 필요","Find and create files · Google setup required once",GOOGLE_WORKSPACE),
+    Service("Notion",WORK,"https://mcp.notion.com/mcp","oauth","페이지와 데이터베이스 검색","Search pages and databases","https://developers.notion.com/guides/mcp/get-started-with-mcp"),
+    Service("Linear",WORK,"https://mcp.linear.app/mcp","oauth","프로젝트와 이슈 조회","Browse projects and issues","https://linear.app/docs/mcp"),
+    Service("Atlassian Rovo",WORK,"https://mcp.atlassian.com/v2/mcp","oauth","Jira 이슈와 Confluence 페이지 검색","Search Jira and Confluence","https://support.atlassian.com/atlassian-ai-gateway/docs/use-atlassian-mcp-server/"),
+    Service("Figma",WORK,"https://mcp.figma.com/mcp","oauth","디자인 파일의 컴포넌트와 색상 확인","Inspect design components and colors","https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/"),
+    Service("ClickUp",WORK,"https://mcp.clickup.com/mcp","oauth","작업공간에서 문서와 할 일 찾기","Find workspace tasks and documents","https://help.clickup.com/hc/en-us/articles/33335772678423-What-is-ClickUp-MCP"),
+    Service("monday.com",WORK,"https://mcp.monday.com/mcp","oauth","보드와 항목 검색","Search boards and items","https://developer.monday.com/api-reference/docs/integrate-with-monday-mcp"),
+    Service("Todoist",WORK,"https://ai.todoist.net/mcp","oauth","할 일과 프로젝트 조회","List tasks and projects","https://developer.todoist.com/"),
+    Service("Stripe",WORK,"https://mcp.stripe.com","oauth","Stripe 계정 데이터와 문서 조회","Access account data and docs","https://docs.stripe.com/mcp"),
+    Service("GitHub",DEV,"https://api.githubcopilot.com/mcp/","token","저장소, 이슈, PR 조회 · PAT 필요","Browse repositories, issues and PRs · PAT required","https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server"),
+    Service("Vercel",DEV,"https://mcp.vercel.com","oauth","배포 상태와 빌드 로그 확인","Check deployments and build logs","https://vercel.com/docs/agent-resources/vercel-mcp"),
+    Service("Supabase",DEV,"https://mcp.supabase.com/mcp?read_only=true","oauth","프로젝트와 스키마 조회 · 읽기 전용","Browse projects and schemas · read-only","https://supabase.com/docs/guides/ai-tools/mcp"),
+    Service("Neon",DEV,"https://mcp.neon.tech/mcp","oauth","Postgres 프로젝트와 데이터베이스 관리","Browse Postgres projects and databases","https://neon.com/docs/ai/neon-mcp-server"),
+    Service("Prisma",DEV,"https://mcp.prisma.io/mcp","oauth","Prisma 프로젝트와 DB 구조 확인","Inspect Prisma projects and schemas","https://www.prisma.io/docs/ai/tools/mcp-server"),
+    Service("Netlify",DEV,"https://mcp.netlify.com/mcp","oauth","웹사이트와 배포 기록 확인","Inspect sites and deployment history","https://docs.netlify.com/build/build-with-ai/agent-setup-guides/set-up-codex-for-netlify/"),
+    Service("Svelte",REF,"https://mcp.svelte.dev/mcp","none","Svelte와 SvelteKit 공식 문서 검색","Search Svelte and SvelteKit docs","https://svelte.dev/docs/ai/remote-setup"),
+    Service("Nuxt",REF,"https://nuxt.com/mcp","none","Nuxt 공식 문서와 사용법 검색","Search Nuxt documentation","https://nuxt.com/docs/4.x/guide/ai/mcp"),
+    Service("Microsoft Learn",REF,"https://learn.microsoft.com/api/mcp","none","Microsoft 기술 문서와 코드 검색","Search Microsoft docs and code samples","https://learn.microsoft.com/en-us/training/support/mcp-developer-reference"),
+    Service("Hugging Face",REF,"https://huggingface.co/mcp","none","공개 모델, 데이터셋, 논문 찾기","Search public models, datasets and papers","https://huggingface.co/mcp"),
+    Service("DeepWiki",REF,"https://mcp.deepwiki.com/mcp","none","공개 GitHub 저장소의 문서 검색","Search docs for public GitHub repos","https://docs.devin.ai/work-with-devin/deepwiki-mcp"),
+    Service("Context7",REF,"https://mcp.context7.com/mcp","optional","라이브러리 문서 조회 · API 키 선택","Library docs · optional API key","https://context7.com/docs/resources/all-clients"),
+]
+def registry_service(group,auth,name,url,registry_name):
+    browser=auth=="oauth"
+    ko="브라우저 연결 · MCP Registry" if browser else "공개 연결 · MCP Registry"
+    en="Browser sign-in · MCP Registry" if browser else "Public connection · MCP Registry"
+    guide="https://registry.modelcontextprotocol.io/v0.1/servers/"+quote(registry_name,safe="")+"/versions/latest"
+    return Service(name,group,url,auth,ko,en,guide)
+
+
+# Registry entries selected for their primary use. Endpoints were checked with
+# a public MCP handshake or OAuth discovery. No accounts are pre-connected.
+REGISTRY_PICKS = {
+    WORK: [
+        ("oauth", "Miro", "https://mcp.miro.com/", "io.github.miroapp/mcp-server"),
+        ("oauth", "Airtable", "https://mcp.airtable.com/mcp", "com.airtable/mcp"),
+        ("oauth", "Canva MCP", "https://mcp.canva.com/mcp", "com.canva.mcp/mcp"),
+        ("oauth", "Zapier", "https://mcp.zapier.com/api/v1/connect", "com.zapier/mcp"),
+        ("oauth", "Asana (Universal MCP)", "https://api.universalmcp.app/mcp/asana", "app.universalmcp/asana"),
+        ("none", "HubSpot Integrations MCP", "https://n6k96b1ql7.execute-api.us-west-2.amazonaws.com/prod/", "io.github.Centrify-Internal/hubspot-integrations-mcp"),
+        ("oauth", "AskMyCal", "https://askmycal.ai/mcp", "ai.askmycal/calendar"),
+        ("oauth", "AudioMap", "https://mcp.audiomap.ai", "ai.audiomap/audiomap"),
+        ("oauth", "Circleback", "https://circleback.ai/api/mcp", "ai.circleback/circleback"),
+        ("oauth", "Annsa", "https://app.annsa.ai/mcp", "ai.annsa/annsa"),
+        ("oauth", "nineloops", "https://mcp.nineloops.ae/mcp", "ae.nineloops/nineloops"),
+        ("oauth", "Ari by Ariso", "https://mcp.ari.ariso.ai/mcp", "ai.ariso/ari"),
+        ("oauth", "Artister", "https://artister.ai/mcp", "ai.artister/artister"),
+        ("oauth", "AtlasPad", "https://atlaspad.ai/mcp", "ai.atlaspad/atlaspad"),
+        ("oauth", "Bondren", "https://mcp.bondren.ai/mcp", "ai.bondren/mcp"),
+        ("oauth", "bridgeapp", "https://mcp.bridgeapp.ai/mcp", "ai.bridgeapp/bridgeapp"),
+        ("oauth", "Calaf", "https://calaf.ai/api/mcp-account", "ai.calaf/calaf"),
+        ("oauth", "Clark", "https://mcp.clark.claritysearch.ai/mcp", "ai.claritysearch/clark"),
+        ("oauth", "Clearkeep", "https://api.clearkeep.ai/mcp", "ai.clearkeep/gateway"),
+        ("oauth", "Cleri", "https://cleribot.cleri.ai/mcp", "ai.cleri/cleri"),
+        ("oauth", "Cleve", "https://app.cleve.ai/mcp", "ai.cleve/cleve"),
+        ("oauth", "Clevra", "https://app.clevra.ai/api/mcp", "ai.clevra/clevra"),
+        ("oauth", "Constructable", "https://api.constructable.ai/mcp", "ai.constructable/constructable"),
+        ("oauth", "Cevanos", "https://mcp.cevanos.ai/mcp", "ai.cevanos/connector"),
+        ("oauth", "Corvio", "https://api.corvio.ai/mcp", "ai.corvio/mcp"),
+        ("none", "Timix.AI", "https://api.timix.ai/api/integration/v1/mcp", "ai.timix/time-tracking"),
+        ("none", "TimeSwiper", "https://timeswiper.app/mcp", "app.timeswiper/timeswiper"),
+        ("oauth", "NexaLink CRM", "https://nexalink.co/api/mcp", "co.nexalink/manage"),
+        ("oauth", "Awardy", "https://mcp.awardy.ai/mcp", "ai.awardy/awardy"),
+        ("oauth", "Corebee AI Customer Support", "https://corebee.ai/api/v1/mcp/stream", "ai.corebee/corebee"),
+    ],
+    DEV: [
+        ("oauth", "snag", "https://mcp.snag.ac/mcp", "ac.snag/snag"),
+        ("none", "Agentic Engineering Periodic System", "https://ase.academy/mcp", "academy.ase/periodic-system"),
+        ("oauth", "3DRise", "https://3drise.ai/mcp", "ai.3drise/studio"),
+        ("none", "40rty documentation", "https://40rty.ai/mcp", "ai.40rty/docs"),
+        ("none", "A2UI Atomic Catalog", "https://a2uicatalog.ai/mcp", "ai.a2uicatalog/catalog"),
+        ("none", "AANCER Builder", "https://aancer.ai/mcp", "ai.aancer/builder"),
+        ("oauth", "Attestari", "https://mcp.attestari.ai/mcp", "ai.attestari/attestari"),
+        ("none", "Bolt Claw documentation", "https://boltclaw.ai/docs/mcp-server", "ai.boltclaw/docs"),
+        ("oauth", "Dessn", "https://mcp.dessn.ai/mcp", "ai.dessn/mcp"),
+        ("oauth", "GitLab", "https://gitlab.com/api/v4/mcp", "com.gitlab/mcp"),
+        ("oauth", "Buildkite", "https://mcp.buildkite.com/mcp", "io.github.buildkite/buildkite-mcp-server"),
+        ("oauth", "PostgreSQL MCP by InsightfulPipe", "https://postgresql.insightfulmcp.com/", "com.insightfulpipe/postgresql"),
+        ("oauth", "MySQL MCP by InsightfulPipe", "https://mysql.insightfulmcp.com/", "com.insightfulpipe/mysql"),
+        ("none", "Package Intel MCP", "https://package.datakoot.com/mcp", "com.datakoot/npm-pypi-crates-packages"),
+        ("none", "Vitextra Knowledge Base", "https://vitextra.com/mcp", "com.vitextra/knowledge-base"),
+        ("oauth", "ReactLive", "https://www.reactlive.com/api/v2/mcp", "com.reactlive/reactlive"),
+        ("none", "ReactHive", "https://reacthive.dev/api/mcp", "dev.reacthive/components"),
+        ("oauth", "FlutterGo", "https://fluttergo.ai/api/mcp/remote", "ai.fluttergo/remote"),
+        ("none", "Tailwind Shades", "https://tailwindshades.bourhaouta.com/mcp", "io.github.bourhaouta/tailwindshades"),
+        ("none", "Frisian MCP (Django)", "https://mcp.frisian-mcp.com/mcp/", "com.frisian-mcp/django"),
+        ("none", "xmp4 Code Knowledge", "https://mcp.example4.ai/mcp", "ai.example4/xmp4"),
+        ("none", "AirCaps AI Docs", "https://aircaps.ai/docs/mcp", "ai.aircaps/docs"),
+        ("oauth", "Alpic", "https://mcp.alpic.ai", "ai.alpic.mcp/alpic-mcp"),
+        ("oauth", "mtdt — Salesforce DevOps", "https://mcp.mtdt.io", "io.mtdt/salesforce-devops"),
+        ("oauth", "aicanvas", "https://mcp.aicanvas.me", "io.github.aicanvas-me/aicanvas"),
+        ("none", "EngineerPro Library", "https://api.aiengineerprofessional.com/api/mcp", "com.aiengineerprofessional/engineerpro-library"),
+        ("none", "MySQL + Redis Compose", "https://mysql-redis-compose-generator.getvda.ai/mcp", "ai.getvda/mysql-redis-compose-generator"),
+        ("none", "Nginx + Redis Compose", "https://nginx-redis-stack-generator.getvda.ai/mcp", "ai.getvda/nginx-redis-stack-generator"),
+        ("none", "PostgreSQL Monitoring Compose", "https://postgres-prometheus-stack-generator.getvda.ai/mcp", "ai.getvda/postgres-prometheus-stack-generator"),
+        ("none", "Kafka + Redis + MinIO Compose", "https://kafka-redis-minio-stack-generator.getvda.ai/mcp", "ai.getvda/kafka-redis-minio-stack-generator"),
+    ],
+    REF: [
+        ("none", "1x0 Wiki", "https://mcp.1x0.ai/mcp", "ai.1x0/wiki"),
+        ("oauth", "Aard", "https://api.aard.ai/mcp", "ai.aard/aard"),
+        ("oauth", "Agami Public Data", "https://public.agami.ai/mcp", "ai.agami/public-data"),
+        ("none", "arXiv Radar", "https://r7ai.xyz/arxiv/api/mcp", "io.github.R7lab/arxiv-radar"),
+        ("none", "Crossref", "https://crossref.caseyjhand.com/mcp", "io.github.cyanheads/crossref-mcp-server"),
+        ("none", "Wikipedia", "https://wikipedia.caseyjhand.com/mcp", "io.github.cyanheads/wikipedia-mcp-server"),
+        ("none", "Wikidata", "https://wikidata.caseyjhand.com/mcp", "io.github.cyanheads/wikidata-mcp-server"),
+        ("none", "OpenAlex Search", "https://openalex.caseyjhand.com/mcp", "io.github.cyanheads/openalex-mcp-server"),
+        ("none", "Smithsonian Collections", "https://smithsonian.caseyjhand.com/mcp", "io.github.cyanheads/smithsonian-mcp-server"),
+        ("none", "NASA POWER", "https://nasa-power.caseyjhand.com/mcp", "io.github.cyanheads/nasa-power-mcp-server"),
+        ("none", "NASA Earthdata MCP", "https://cmr.earthdata.nasa.gov/mcp/v1", "io.github.nasa/earthdata-mcp"),
+        ("none", "NOAA Tides and Currents", "https://perigeetides.com/mcp", "io.github.RyanCardin15/noaa-tides-and-currents-mcp"),
+        ("none", "NOAA Climate", "https://noaa-climate.caseyjhand.com/mcp", "io.github.cyanheads/noaa-climate-mcp-server"),
+        ("none", "OpenStreetMap", "https://openstreetmap.caseyjhand.com/mcp", "io.github.cyanheads/openstreetmap-mcp-server"),
+        ("none", "GeoNames", "https://geonames.caseyjhand.com/mcp", "io.github.cyanheads/geonames-mcp-server"),
+        ("none", "World Bank Data", "https://worldbank.caseyjhand.com/mcp", "io.github.cyanheads/worldbank-mcp-server"),
+        ("none", "OECD Data", "https://oecd.caseyjhand.com/mcp", "io.github.cyanheads/oecd-mcp-server"),
+        ("none", "US Census Data", "https://census.caseyjhand.com/mcp", "io.github.cyanheads/census-mcp-server"),
+        ("none", "ScholarFetch", "https://laibniz-scholarfetch-web.hf.space/mcp/", "io.github.laibniz/scholarfetch"),
+        ("none", "Project Gutenberg (A81Z)", "https://gutenberg.a81z.com/mcp", "com.a81z/gutenberg"),
+        ("none", "SilaLingo Thai Dictionary", "https://silalingo.com/mcp", "com.silalingo/dictionary"),
+        ("none", "Machine Learning Dictionary", "https://dictionaryofml.org/mcp", "org.dictionaryofml/dictionary"),
+        ("none", "PastClimate historical weather", "https://mcp.pastclimate.com/mcp", "com.pastclimate/historical-weather"),
+        ("none", "Microsoft Research News", "https://a2awire.com/mcp/data/msrwatch-microsoft-research-blog-ai-research-announcements-5a3751/http", "com.a2awire/data-microsoft-research-ai-research-blog"),
+        ("oauth", "Dayanak", "https://mcp.dayanak.ai/mcp", "ai.dayanak/turkish-legal-research"),
+        ("oauth", "Belo AI", "https://belo.ai/mcp", "ai.belo/belo"),
+        ("none", "Data Dubai — Dubai real estate statistics", "https://mcp.datadubai.ae/mcp", "ae.datadubai/dubai-real-estate"),
+        ("none", "Brainy Chef Recipes", "https://chef.brainy.ae/mcp", "ae.brainy/chef-recipes"),
+        ("none", "bidclub", "https://bidclub.ai/api/mcp", "ai.bidclub/bidclub"),
+        ("oauth", "0si.ai Disclosures", "https://app.0si.ai/api/mcp", "ai.0si/disclosures"),
+    ],
+}
+
+DISCOVERY=tuple(registry_service(group,*row) for group,rows in REGISTRY_PICKS.items() for row in rows)
+BY_URL = {service.url: service for service in (*SERVICES,*DISCOVERY)}
